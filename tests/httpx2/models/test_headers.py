@@ -145,6 +145,14 @@ def test_headers_encoding_in_repr() -> None:
     assert repr(headers) == "Headers({'custom': 'example ☃'}, encoding='utf-8')"
 
 
+@pytest.mark.parametrize("headers", [{"auth": "здравей"}, [("auth", "здравей")]])
+def test_headers_encoding_error_names_the_header(headers: dict[str, str] | list[tuple[str, str]]) -> None:
+    with pytest.raises(UnicodeEncodeError, match=r"\(header 'auth'\)") as exc_info:
+        httpx2.Headers(headers)
+
+    assert "здравей" not in str(exc_info.value)
+
+
 def test_headers_list_repr() -> None:
     """
     Headers should display with a list repr if they include multiple identical keys.
