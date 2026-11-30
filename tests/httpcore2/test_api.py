@@ -30,10 +30,14 @@ def test_public_names_report_httpcore2_module() -> None:
             assert getattr(httpcore2, name).__module__ == "httpcore2"
 
 
-def test_fallback_classes_report_httpcore2_module(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture
+def unloaded_httpcore2(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in list(sys.modules):
         if name.split(".")[0] == "httpcore2":
             monkeypatch.delitem(sys.modules, name)
+
+
+def test_fallback_classes_report_httpcore2_module(unloaded_httpcore2: None, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "h2", None)
     monkeypatch.setitem(sys.modules, "socksio", None)
 
@@ -42,3 +46,18 @@ def test_fallback_classes_report_httpcore2_module(monkeypatch: pytest.MonkeyPatc
     for name in without_extras.__all__:
         if name != "SOCKET_OPTION":
             assert getattr(without_extras, name).__module__ == "httpcore2"
+
+
+if sys.version_info >= (3, 15):  # pragma: no cover - lazy imports are new in Python 3.15
+
+    def test_public_names_report_httpcore2_module_with_lazy_imports(unloaded_httpcore2: None) -> None:
+        previous = sys.get_lazy_imports()
+        sys.set_lazy_imports("all")
+        try:
+            import httpcore2 as lazy
+
+            for name in lazy.__all__:
+                if name != "SOCKET_OPTION":
+                    assert getattr(lazy, name).__module__ == "httpcore2"
+        finally:
+            sys.set_lazy_imports(previous)
