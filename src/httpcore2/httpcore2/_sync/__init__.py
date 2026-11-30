@@ -37,3 +37,6 @@ __all__ = [
     "HTTPProxy",
     "SOCKSProxy",
 ]
+
+HTTP2Connection.__module__ = "httpcore2"
+SOCKSProxy.__module__ = "httpcore2"

@@ -20,3 +20,9 @@ def test_request_with_content(httpbin: Server) -> None:
     response = httpcore2.request("POST", url, content=b'{"hello":"world"}')
     assert response.status == 200
     assert json.loads(response.content)["json"] == {"hello": "world"}
+
+
+def test_public_names_report_httpcore2_module() -> None:
+    for name in httpcore2.__all__:
+        if name != "SOCKET_OPTION":
+            assert getattr(httpcore2, name).__module__ == "httpcore2"
