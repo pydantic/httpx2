@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 import httpx2
@@ -333,6 +335,28 @@ def test_url_invalid_port() -> None:
     with pytest.raises(httpx2.InvalidURL) as exc:
         httpx2.URL("https://example.com:abc/")
     assert str(exc.value) == "Invalid port: 'abc'"
+
+
+def test_url_boolean_port_after_integer_port() -> None:
+    assert httpx2.URL("https://example.com/", port=1).port == 1
+    with pytest.raises(httpx2.InvalidURL, match="Invalid port: 'True'"):
+        httpx2.URL("https://example.com/", port=True)
+
+
+def test_url_with_unhashable_string_subclass() -> None:
+    unhashable_string = type("UnhashableString", (str,), {"__hash__": None})
+
+    assert str(httpx2.URL(unhashable_string("https://example.com/"))) == "https://example.com/"
+    assert str(httpx2.URL("https://example.com/", path=unhashable_string("/path"))) == "https://example.com/path"
+
+
+@pytest.mark.parametrize(("length", "retained"), [(2048, True), (2049, False)])
+def test_url_longer_than_2048_characters_is_not_retained(length: int, retained: bool) -> None:
+    url = "https://example.com/".ljust(length, "a")
+    references = sys.getrefcount(url)
+
+    assert len(httpx2.URL(url).path) == length - len("https://example.com")
+    assert (sys.getrefcount(url) > references) is retained
 
 
 # Tests for path handling

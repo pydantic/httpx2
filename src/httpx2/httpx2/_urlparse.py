@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from functools import lru_cache
 from typing import NamedTuple
 
 import idna
@@ -188,6 +189,18 @@ class ParseResult(NamedTuple):
 
 
 def urlparse(url: str = "", **kwargs: str | None) -> ParseResult:
+    # Long URLs skip the cache, which would otherwise retain up to 1 MiB per entry.
+    if type(url) is str and not kwargs and len(url) <= 2048:
+        return _cached_urlparse(url)
+    return _parse_url(url, **kwargs)
+
+
+@lru_cache(maxsize=128)
+def _cached_urlparse(url: str) -> ParseResult:
+    return _parse_url(url)
+
+
+def _parse_url(url: str = "", **kwargs: str | None) -> ParseResult:
     # Initial basic checks on allowable URLs.
     # ---------------------------------------
 
