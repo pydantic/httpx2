@@ -154,22 +154,11 @@ class ParseResult(NamedTuple):
 
     @property
     def authority(self) -> str:
-        return "".join(
-            [
-                f"{self.userinfo}@" if self.userinfo else "",
-                f"[{self.host.replace('%', '%25')}]" if ":" in self.host else self.host,
-                f":{self.port}" if self.port is not None else "",
-            ]
-        )
+        return (f"{self.userinfo}@" if self.userinfo else "") + self.netloc
 
     @property
     def netloc(self) -> str:
-        return "".join(
-            [
-                f"[{self.host.replace('%', '%25')}]" if ":" in self.host else self.host,
-                f":{self.port}" if self.port is not None else "",
-            ]
-        )
+        return format_host(self.host) + (f":{self.port}" if self.port is not None else "")
 
     def copy_with(self, **kwargs: str | None) -> ParseResult:
         if not kwargs:
@@ -245,7 +234,7 @@ def urlparse(url: str = "", **kwargs: str | None) -> ParseResult:
         host = kwargs.get("host") or ""
         if ":" in host and not (host.startswith("[") and host.endswith("]")):
             # A host without brackets is the decoded form that `URL.host` returns.
-            kwargs["host"] = f"[{host.replace('%', '%25')}]"
+            kwargs["host"] = format_host(host)
 
     # If any keyword arguments are provided, ensure they are valid.
     # -------------------------------------------------------------
@@ -374,6 +363,11 @@ def encode_host(host: str) -> str:
         return idna.encode(host.lower()).decode("ascii")
     except idna.IDNAError:
         raise InvalidURL(f"Invalid IDNA hostname: {host!r}")
+
+
+def format_host(host: str) -> str:
+    # An IPv6 host goes in brackets, and the "%" before its zone is written "%25".
+    return f"[{host.replace('%', '%25')}]" if ":" in host else host
 
 
 def normalize_port(port: str | int | None, scheme: str) -> int | None:
