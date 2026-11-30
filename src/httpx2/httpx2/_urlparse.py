@@ -154,22 +154,11 @@ class ParseResult(NamedTuple):
 
     @property
     def authority(self) -> str:
-        return "".join(
-            [
-                f"{self.userinfo}@" if self.userinfo else "",
-                f"[{self.host}]" if ":" in self.host else self.host,
-                f":{self.port}" if self.port is not None else "",
-            ]
-        )
+        return (f"{self.userinfo}@" if self.userinfo else "") + self.netloc
 
     @property
     def netloc(self) -> str:
-        return "".join(
-            [
-                f"[{self.host}]" if ":" in self.host else self.host,
-                f":{self.port}" if self.port is not None else "",
-            ]
-        )
+        return format_host(self.host) + (f":{self.port}" if self.port is not None else "")
 
     def copy_with(self, **kwargs: str | None) -> ParseResult:
         if not kwargs:
@@ -244,7 +233,8 @@ def urlparse(url: str = "", **kwargs: str | None) -> ParseResult:
     if "host" in kwargs:
         host = kwargs.get("host") or ""
         if ":" in host and not (host.startswith("[") and host.endswith("]")):
-            kwargs["host"] = f"[{host}]"
+            # A host without brackets is the decoded form that `URL.host` returns.
+            kwargs["host"] = format_host(host)
 
     # If any keyword arguments are provided, ensure they are valid.
     # -------------------------------------------------------------
@@ -349,11 +339,15 @@ def encode_host(host: str) -> str:
         # [RFC3513] or later, is distinguished by enclosing the IP literal
         # within square brackets ("[" and "]").  This is the only place where
         # square bracket characters are allowed in the URI syntax."
+        address, percent, zone = host[1:-1].partition("%")
+        # "%25" is how RFC 6874 writes the "%" before a zone, so a zone that starts with "25" needs "%2525".
+        if len(zone) > 2:
+            zone = zone.removeprefix("25")
         try:
-            ipaddress.IPv6Address(host[1:-1])
+            ipaddress.IPv6Address(address + percent + zone)
         except ipaddress.AddressValueError:
             raise InvalidURL(f"Invalid IPv6 address: {host!r}")
-        return host[1:-1]
+        return address + percent + zone
 
     elif host.isascii():
         # Regular ASCII hostnames
@@ -369,6 +363,11 @@ def encode_host(host: str) -> str:
         return idna.encode(host.lower()).decode("ascii")
     except idna.IDNAError:
         raise InvalidURL(f"Invalid IDNA hostname: {host!r}")
+
+
+def format_host(host: str) -> str:
+    # An IPv6 host goes in brackets, and the "%" before its zone is written "%25".
+    return f"[{host.replace('%', '%25')}]" if ":" in host else host
 
 
 def normalize_port(port: str | int | None, scheme: str) -> int | None:

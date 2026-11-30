@@ -235,6 +235,12 @@ def test_unsupported_proxy_scheme() -> None:
             {"ALL_PROXY": "http://localhost:123", "NO_PROXY": "[fe80::]/64"},
             None,
         ),
+        # Not proxied when NO_PROXY names an IPv6 zone that starts with "25".
+        (
+            "http://[fe80::1%25251]",
+            {"ALL_PROXY": "http://localhost:123", "NO_PROXY": "fe80::1%251"},
+            None,
+        ),
         # Proxied for addresses outside a NO_PROXY network.
         (
             "http://10.0.0.1",
