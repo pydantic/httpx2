@@ -189,7 +189,8 @@ class ParseResult(NamedTuple):
 
 
 def urlparse(url: str = "", **kwargs: str | None) -> ParseResult:
-    if type(url) is str and not kwargs:
+    # Long URLs skip the cache, which would otherwise retain up to 1 MiB per entry.
+    if type(url) is str and not kwargs and len(url) <= 2048:
         return _cached_urlparse(url)
     return _parse_url(url, **kwargs)
 

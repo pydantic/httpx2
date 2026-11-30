@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 import httpx2
@@ -346,6 +348,15 @@ def test_url_with_unhashable_string_subclass() -> None:
 
     assert str(httpx2.URL(unhashable_string("https://example.com/"))) == "https://example.com/"
     assert str(httpx2.URL("https://example.com/", path=unhashable_string("/path"))) == "https://example.com/path"
+
+
+@pytest.mark.parametrize(("length", "retained"), [(2048, True), (2049, False)])
+def test_url_longer_than_2048_characters_is_not_retained(length: int, retained: bool) -> None:
+    url = "https://example.com/".ljust(length, "a")
+    references = sys.getrefcount(url)
+
+    assert len(httpx2.URL(url).path) == length - len("https://example.com")
+    assert (sys.getrefcount(url) > references) is retained
 
 
 # Tests for path handling
