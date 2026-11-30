@@ -129,11 +129,10 @@ class BoundSyncStream(SyncByteStream):
     can read it back from `response.stream.elapsed`.
     """
 
-    def __init__(self, stream: SyncByteStream, start: float, closed: bool) -> None:
+    def __init__(self, stream: SyncByteStream, start: float) -> None:
         self._stream = stream
         self._start = start
-        # A response that arrives closed never closes its stream, so its time is recorded here.
-        self.elapsed = datetime.timedelta(seconds=time.perf_counter() - start) if closed else None
+        self.elapsed: datetime.timedelta | None = None
 
     def __iter__(self) -> Iterator[bytes]:
         yield from self._stream
@@ -150,11 +149,10 @@ class BoundAsyncStream(AsyncByteStream):
     can read it back from `response.stream.elapsed`.
     """
 
-    def __init__(self, stream: AsyncByteStream, start: float, closed: bool) -> None:
+    def __init__(self, stream: AsyncByteStream, start: float) -> None:
         self._stream = stream
         self._start = start
-        # A response that arrives closed never closes its stream, so its time is recorded here.
-        self.elapsed = datetime.timedelta(seconds=time.perf_counter() - start) if closed else None
+        self.elapsed: datetime.timedelta | None = None
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         stream = self._stream.__aiter__()
@@ -1074,7 +1072,10 @@ class Client(BaseClient):
         assert isinstance(response.stream, SyncByteStream)
 
         response.request = request
-        response.stream = BoundSyncStream(response.stream, start=start, closed=response.is_closed)
+        response.stream = BoundSyncStream(response.stream, start=start)
+        if response.is_closed:
+            # A response that arrives closed never closes its stream, so its time is recorded here.
+            response.stream.elapsed = datetime.timedelta(seconds=time.perf_counter() - start)
         self.cookies.extract_cookies(response)
         response.default_encoding = self._default_encoding
 
@@ -1912,7 +1913,10 @@ class AsyncClient(BaseClient):
 
         assert isinstance(response.stream, AsyncByteStream)
         response.request = request
-        response.stream = BoundAsyncStream(response.stream, start=start, closed=response.is_closed)
+        response.stream = BoundAsyncStream(response.stream, start=start)
+        if response.is_closed:
+            # A response that arrives closed never closes its stream, so its time is recorded here.
+            response.stream.elapsed = datetime.timedelta(seconds=time.perf_counter() - start)
         self.cookies.extract_cookies(response)
         response.default_encoding = self._default_encoding
 
