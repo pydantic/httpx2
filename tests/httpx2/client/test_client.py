@@ -239,6 +239,44 @@ def test_merge_relative_url_with_encoded_slashes() -> None:
     assert request.url == "https://www.example.com/base%2Fpath/testing"
 
 
+def test_base_url_with_query_gets_trailing_slash_on_path() -> None:
+    client = httpx2.Client(base_url="https://www.example.com/api?key=k")
+    assert client.base_url == "https://www.example.com/api/?key=k"
+
+    client.base_url = "https://www.example.com/api%2Fv1?key=k"
+    assert client.base_url == "https://www.example.com/api%2Fv1/?key=k"
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("items", "https://www.example.com/api/items?key=k"),
+        ("/items", "https://www.example.com/api/items?key=k"),
+        ("/items?x=1", "https://www.example.com/api/items?key=k&x=1"),
+        ("/items%2F1?x=%2B", "https://www.example.com/api/items%2F1?key=k&x=%2B"),
+        ("?x=1", "https://www.example.com/api/?key=k&x=1"),
+        ("", "https://www.example.com/api/?key=k"),
+    ],
+)
+def test_merge_relative_url_with_base_url_query(url: str, expected: str) -> None:
+    client = httpx2.Client(base_url="https://www.example.com/api?key=k")
+    request = client.build_request("GET", url)
+    assert request.url == expected
+
+
+def test_merge_relative_url_with_base_url_query_and_params() -> None:
+    # `params` still replaces the whole query string, but the path is kept.
+    client = httpx2.Client(base_url="https://www.example.com/api?key=k")
+    request = client.build_request("GET", "items", params={"b": "2"})
+    assert request.url == "https://www.example.com/api/items?b=2"
+
+
+def test_merge_absolute_url_ignores_base_url_query() -> None:
+    client = httpx2.Client(base_url="https://www.example.com/api?key=k")
+    request = client.build_request("GET", "https://other.example.com/items")
+    assert request.url == "https://other.example.com/items"
+
+
 def test_context_managed_transport() -> None:
     class Transport(httpx2.BaseTransport):
         def __init__(self) -> None:
