@@ -158,7 +158,7 @@ Before releasing a new version, create a pull request that includes:
         - Things that **should not** go in the changelog: changes to documentation, tests or tooling.
         - Try sorting entries in descending order of impact / importance.
         - Keep it concise and to-the-point. 🎯
-- **A version bump**: the version is derived automatically from git tags via `uv-dynamic-versioning` - no file edit needed, just ensure the tag is applied after the release PR merges.
+- **No version bump needed**: the version is derived automatically from git tags via `uv-dynamic-versioning`, so the tag is created with the release below.
 
 Once the release PR is merged, create a
 [new release](https://github.com/pydantic/httpx2/releases/new) including:
