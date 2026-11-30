@@ -1,5 +1,5 @@
 <!-- Thanks for contributing to HTTPX2! 💚
-Pull requests are only accepted from collaborators. If you are not one, start a discussion instead: https://github.com/pydantic/httpx2/discussions -->
+Given this is a project maintained by volunteers, please read this template to not waste your time, or ours! 😁 -->
 
 # Summary
 

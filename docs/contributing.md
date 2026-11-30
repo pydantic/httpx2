@@ -2,7 +2,7 @@
 
 Thank you for being interested in contributing to HTTPX2.
 
-Pull requests are only accepted from collaborators. Pull requests from anyone else are closed without review.
+Only collaborators can open pull requests.
 If you found a bug or want a feature, start a [discussion](https://github.com/pydantic/httpx2/discussions) instead.
 
 There are many ways you can contribute to the project:
