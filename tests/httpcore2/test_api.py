@@ -1,7 +1,7 @@
 import json
-import subprocess
 import sys
 
+import pytest
 from pytest_httpbin.serve import Server
 
 import httpcore2
@@ -30,9 +30,15 @@ def test_public_names_report_httpcore2_module() -> None:
             assert getattr(httpcore2, name).__module__ == "httpcore2"
 
 
-def test_fallback_classes_report_httpcore2_module() -> None:
-    code = (
-        "import sys; sys.modules['h2'] = sys.modules['socksio'] = None; import httpcore2; "
-        "assert all(getattr(httpcore2, n).__module__ == 'httpcore2' for n in httpcore2.__all__ if n != 'SOCKET_OPTION')"
-    )
-    assert subprocess.run([sys.executable, "-c", code], capture_output=True).returncode == 0
+def test_fallback_classes_report_httpcore2_module(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in list(sys.modules):
+        if name.split(".")[0] == "httpcore2":
+            monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setitem(sys.modules, "h2", None)
+    monkeypatch.setitem(sys.modules, "socksio", None)
+
+    import httpcore2 as without_extras
+
+    for name in without_extras.__all__:
+        if name != "SOCKET_OPTION":
+            assert getattr(without_extras, name).__module__ == "httpcore2"
