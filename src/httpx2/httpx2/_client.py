@@ -1074,7 +1074,7 @@ class Client(BaseClient):
         response.request = request
         response.stream = BoundSyncStream(response.stream, start=start)
         if response.is_closed:
-            response.stream.elapsed = datetime.timedelta(seconds=time.perf_counter() - start)
+            response.stream.close()
         self.cookies.extract_cookies(response)
         response.default_encoding = self._default_encoding
 
@@ -1914,7 +1914,7 @@ class AsyncClient(BaseClient):
         response.request = request
         response.stream = BoundAsyncStream(response.stream, start=start)
         if response.is_closed:
-            response.stream.elapsed = datetime.timedelta(seconds=time.perf_counter() - start)
+            await response.stream.aclose()
         self.cookies.extract_cookies(response)
         response.default_encoding = self._default_encoding
 
