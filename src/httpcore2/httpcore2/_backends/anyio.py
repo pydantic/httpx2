@@ -25,6 +25,7 @@ from .base import AsyncNetworkBackend, AsyncNetworkStream
 class AnyIOStream(AsyncNetworkStream):
     def __init__(self, stream: anyio.abc.ByteStream) -> None:
         self._stream = stream
+        self._socket = stream.extra(anyio.abc.SocketAttribute.raw_socket, None)
 
     async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
         exc_map: dict[type[Exception], type[Exception]] = {
@@ -92,10 +93,9 @@ class AnyIOStream(AsyncNetworkStream):
         if info == "server_addr":
             return self._stream.extra(anyio.abc.SocketAttribute.remote_address, None)
         if info == "socket":
-            return self._stream.extra(anyio.abc.SocketAttribute.raw_socket, None)
+            return self._socket
         if info == "is_readable":
-            sock = self._stream.extra(anyio.abc.SocketAttribute.raw_socket, None)
-            return is_socket_readable(sock)
+            return is_socket_readable(self._socket)
         return None
 
 
