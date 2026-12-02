@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## 2.17.1 (December 2nd, 2026)
+
+### Fixed
+
+* Stop raising `AttributeError: 'lazy_import' object has no attribute '__module__'` when `httpcore2` is imported with `PYTHON_LAZY_IMPORTS=all` on Python 3.15. `truststore` 0.10.5 has its own failure in this mode, fixed in [sethmlarson/truststore#265](https://github.com/sethmlarson/truststore/pull/265) and not yet released.
+  ([#1367](https://github.com/pydantic/httpx2/pull/1367))
+
 ## 2.17.0 (November 30th, 2026)
 
 ### Changed
