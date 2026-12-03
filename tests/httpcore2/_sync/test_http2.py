@@ -522,6 +522,7 @@ def test_http2_remote_max_streams_omitted() -> None:
 
     with httpcore2.HTTP2Connection(origin=origin, stream=stream) as conn:
         with conn.stream("GET", "https://example.com/a") as response_a:
+            assert conn._max_streams == 100
             with conn.stream("GET", "https://example.com/b") as response_b:
                 assert response_a.status == response_b.status == 200
                 assert response_a.read() == b"response a"

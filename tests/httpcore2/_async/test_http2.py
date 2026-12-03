@@ -522,6 +522,7 @@ async def test_http2_remote_max_streams_omitted() -> None:
 
     async with httpcore2.AsyncHTTP2Connection(origin=origin, stream=stream) as conn:
         async with conn.stream("GET", "https://example.com/a") as response_a:
+            assert conn._max_streams == 100
             async with conn.stream("GET", "https://example.com/b") as response_b:
                 assert response_a.status == response_b.status == 200
                 assert await response_a.aread() == b"response a"
