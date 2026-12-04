@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## 2.18.0 (December 4th, 2026)
+
+### Changed
+
+* Limit the length of a single line buffered by `Response.iter_lines()` and `Response.aiter_lines()` to 1,048,576 characters by default, raising `DecodingError` once the limit is exceeded and closing the underlying response stream. Pass `max_line_length` to adjust the cap, or `max_line_length=None` to disable it.
+  ([#1391](https://github.com/pydantic/httpx2/pull/1391))
+
+### Fixed
+
+* Strip the `Proxy-Authorization` header when following a redirect to a different origin, including same-host HTTP-to-HTTPS redirects.
+  ([#1389](https://github.com/pydantic/httpx2/pull/1389))
+* Reassemble fragmented WebSocket messages with a single join instead of repeated concatenation, avoiding quadratic copying on multi-frame messages.
+  ([#1272](https://github.com/pydantic/httpx2/pull/1272), [#1392](https://github.com/pydantic/httpx2/pull/1392))
+
 ## 2.17.2 (December 4th, 2026)
 
 No changes since `2.17.1`. Version bumped to stay in lockstep with `httpcore2`.

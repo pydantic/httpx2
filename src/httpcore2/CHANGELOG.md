@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## 2.18.0 (December 4th, 2026)
+
+### Added
+
+* Export `AutoBackend` from the top-level `httpcore2` package.
+  ([#1390](https://github.com/pydantic/httpx2/pull/1390))
+
+### Changed
+
+* Set `ssl.VERIFY_X509_PARTIAL_CHAIN` and `ssl.VERIFY_X509_STRICT` on the default Linux SSL context created by `httpcore2.default_ssl_context()`, matching Python 3.13+ `ssl.create_default_context()`.
+  ([#1393](https://github.com/pydantic/httpx2/pull/1393))
+
 ## 2.17.2 (December 4th, 2026)
 
 ### Fixed
