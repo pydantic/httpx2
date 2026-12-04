@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import socket
 import ssl
 import threading
@@ -116,6 +117,41 @@ def corrupted_tls_record_server(cert_authority: trustme.CA) -> Iterator[int]:
         thread.start()
         yield listener.getsockname()[1]
         thread.join()
+
+
+@pytest.fixture
+def tls_server(cert_authority: trustme.CA) -> Iterator[int]:
+    server_context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    cert_authority.issue_cert("localhost").configure_cert(server_context)
+
+    def serve() -> None:
+        raw, _ = listener.accept()
+        with contextlib.suppress(OSError), server_context.wrap_socket(raw, server_side=True) as conn:
+            conn.recv(65536)
+
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        thread = threading.Thread(target=serve)
+        thread.start()
+        yield listener.getsockname()[1]
+        thread.join()
+
+
+@pytest.mark.anyio
+async def test_anyio_write_maps_ssl_error(cert_authority: trustme.CA, tls_server: int) -> None:
+    client_context = ssl.create_default_context()
+    cert_authority.configure_trust(client_context)
+
+    stream = await httpcore2.AnyIOBackend().connect_tcp("127.0.0.1", tls_server)
+    stream = await stream.start_tls(client_context, server_hostname="localhost")
+    try:
+        ssl_object = stream.get_extra_info("ssl_object")
+        with pytest.raises(ssl.SSLWantReadError):
+            ssl_object.unwrap()
+        with pytest.raises(httpcore2.WriteError) as exc_info:
+            await stream.write(b"GET / HTTP/1.1\r\n\r\n")
+        assert isinstance(exc_info.value.__cause__, ssl.SSLError)
+    finally:
+        await stream.aclose()
 
 
 @pytest.mark.anyio
