@@ -716,8 +716,6 @@ def test_iter_lines_without_limit() -> None:
 
 
 @pytest.mark.anyio
-# `aiter_lines` does not close the suspended `aiter_text` generator when it raises.
-@pytest.mark.filterwarnings("ignore::pytest.PytestUnraisableExceptionWarning")
 async def test_aiter_lines_rejects_line_over_limit() -> None:
     async def content() -> AsyncIterator[bytes]:
         yield b"A" * 6
@@ -726,6 +724,7 @@ async def test_aiter_lines_rejects_line_over_limit() -> None:
     response = httpx2.Response(200, content=content())
     with pytest.raises(httpx2.DecodingError, match="10 character limit"):
         [line async for line in response.aiter_lines(max_line_length=10)]
+    assert response.is_closed
 
 
 def test_sync_streaming_response() -> None:
