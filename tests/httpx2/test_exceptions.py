@@ -97,3 +97,34 @@ async def test_anyio_write_after_ragged_tls_eof(cert_authority: trustme.CA, ragg
             await stream.write(b"GET / HTTP/1.1\r\n\r\n")
     finally:
         await stream.aclose()
+
+
+@pytest.fixture
+def corrupted_tls_record_server(cert_authority: trustme.CA) -> Iterator[int]:
+    server_context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    cert_authority.issue_cert("localhost").configure_cert(server_context)
+
+    def serve() -> None:
+        raw, _ = listener.accept()
+        with server_context.wrap_socket(raw, server_side=True) as conn:
+            conn.recv(65536)
+            # Bypass TLS framing so the client fails record decryption mid-read.
+            socket.socket.sendall(conn, b"\x17\x03\x03\x00\x20" + b"\x00" * 32)
+
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        thread = threading.Thread(target=serve)
+        thread.start()
+        yield listener.getsockname()[1]
+        thread.join()
+
+
+@pytest.mark.anyio
+async def test_async_client_maps_mid_stream_ssl_error(
+    cert_authority: trustme.CA, corrupted_tls_record_server: int
+) -> None:
+    client_context = ssl.create_default_context()
+    cert_authority.configure_trust(client_context)
+
+    async with httpx2.AsyncClient(verify=client_context) as client:
+        with pytest.raises(httpx2.ReadError):
+            await client.get(f"https://localhost:{corrupted_tls_record_server}/")

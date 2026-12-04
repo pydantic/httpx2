@@ -33,6 +33,7 @@ class AnyIOStream(AsyncNetworkStream):
             anyio.BrokenResourceError: ReadError,
             anyio.ClosedResourceError: ReadError,
             anyio.EndOfStream: ReadError,
+            ssl.SSLError: ReadError,
         }
         with map_exceptions(exc_map):
             with anyio.fail_after(timeout):
@@ -50,6 +51,7 @@ class AnyIOStream(AsyncNetworkStream):
             anyio.BrokenResourceError: WriteError,
             anyio.ClosedResourceError: WriteError,
             anyio.EndOfStream: WriteError,
+            ssl.SSLError: WriteError,
         }
         with map_exceptions(exc_map):
             with anyio.fail_after(timeout):
