@@ -262,6 +262,7 @@ with open("network-recording", "wb") as record_file:
 
 * `httpcore2.SyncBackend`
 * `httpcore2.AnyIOBackend`
+* `httpcore2.AutoBackend`
 * `httpcore2.TrioBackend`
 
 ### Mock Backends
