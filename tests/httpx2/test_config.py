@@ -79,6 +79,17 @@ def test_create_ssl_context_trust_env(
     assert (ca_der in context.get_ca_certs(binary_form=True)) is trust_env
 
 
+def test_default_ssl_context_linux_verify_flags(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+
+    context = httpx2.create_ssl_context()
+
+    assert context.verify_flags & ssl.VERIFY_X509_PARTIAL_CHAIN
+    assert context.verify_flags & ssl.VERIFY_X509_STRICT
+
+
 def test_create_ssl_context_verify_str(cert_pem_file: str) -> None:
     with pytest.warns(DeprecationWarning, match="`verify=<str>` is deprecated"):
         context = httpx2.create_ssl_context(verify=cert_pem_file)
