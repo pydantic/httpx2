@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## 2.17.2 (December 4th, 2026)
+
+### Fixed
+
+* Use the local HTTP/2 stream limit (`100`) when the server's initial `SETTINGS` frame omits `SETTINGS_MAX_CONCURRENT_STREAMS`. Previously, requests remained serialized one at a time against servers that omit this setting, such as Node.js defaults.
+  ([#1386](https://github.com/pydantic/httpx2/pull/1386))
+
 ## 2.17.1 (December 2nd, 2026)
 
 ### Fixed
