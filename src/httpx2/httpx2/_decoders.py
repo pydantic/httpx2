@@ -384,6 +384,9 @@ class TextDecoder:
         return self.decoder.decode(b"", True)
 
 
+DEFAULT_MAX_LINE_LENGTH = 1024 * 1024
+
+
 class LineDecoder:
     """
     Handles incrementally reading lines from text.
@@ -392,9 +395,11 @@ class LineDecoder:
     but handling the input iteratively.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, max_line_length: int | None = None) -> None:
         self.buffer: list[str] = []
+        self.buffer_length = 0
         self.trailing_cr: bool = False
+        self.max_line_length = max_line_length
 
     def decode(self, text: str) -> list[str]:
         # See https://docs.python.org/3/library/stdtypes.html#str.splitlines
@@ -419,6 +424,9 @@ class LineDecoder:
         if len(lines) == 1 and not trailing_newline:
             # No new lines, buffer the input and continue.
             self.buffer.append(lines[0])
+            self.buffer_length += len(lines[0])
+            if self.max_line_length is not None and self.buffer_length > self.max_line_length:
+                raise DecodingError(f"Line exceeded the {self.max_line_length} character limit.")
             return []
 
         if self.buffer:
@@ -432,6 +440,14 @@ class LineDecoder:
             # then drop it from our output and start a new buffer.
             self.buffer = [lines.pop()]
 
+        buffer_length = len(self.buffer[0]) if self.buffer else 0
+        if (
+            self.max_line_length is not None
+            and self.buffer_length + len(text) > self.max_line_length
+            and (buffer_length > self.max_line_length or (lines and max(map(len, lines)) > self.max_line_length))
+        ):
+            raise DecodingError(f"Line exceeded the {self.max_line_length} character limit.")
+        self.buffer_length = buffer_length
         return lines
 
     def flush(self) -> list[str]:
@@ -440,6 +456,7 @@ class LineDecoder:
 
         lines = ["".join(self.buffer)]
         self.buffer = []
+        self.buffer_length = 0
         self.trailing_cr = False
         return lines
 

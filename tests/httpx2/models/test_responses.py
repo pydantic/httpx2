@@ -681,6 +681,53 @@ async def test_aiter_lines() -> None:
     assert content == ["Hello,", "world!"]
 
 
+def test_iter_lines_rejects_unterminated_line_over_limit() -> None:
+    response = httpx2.Response(200, content=iter([b"A" * 6] * 2))
+    with pytest.raises(httpx2.DecodingError, match="10 character limit"):
+        list(response.iter_lines(max_line_length=10))
+
+
+def test_iter_lines_rejects_complete_line_over_limit() -> None:
+    response = httpx2.Response(200, content=iter([b"ok\n", b"A" * 6, b"A" * 6 + b"\nok\n"]))
+    with pytest.raises(httpx2.DecodingError, match="10 character limit"):
+        list(response.iter_lines(max_line_length=10))
+
+
+def test_iter_lines_rejects_trailing_line_over_limit() -> None:
+    response = httpx2.Response(200, content=iter([b"ok\n" + b"A" * 11]))
+    with pytest.raises(httpx2.DecodingError, match="10 character limit"):
+        list(response.iter_lines(max_line_length=10))
+
+
+def test_iter_lines_allows_lines_within_limit() -> None:
+    response = httpx2.Response(200, content=iter([b"A" * 6, b"A" * 4 + b"\n", b"B" * 10]))
+    assert list(response.iter_lines(max_line_length=10)) == ["A" * 10, "B" * 10]
+
+
+def test_iter_lines_default_limit() -> None:
+    response = httpx2.Response(200, content=iter([b"A" * 1024 * 1024, b"A"]))
+    with pytest.raises(httpx2.DecodingError, match="1048576 character limit"):
+        list(response.iter_lines())
+
+
+def test_iter_lines_without_limit() -> None:
+    response = httpx2.Response(200, content=iter([b"A" * 1024 * 1024, b"A"]))
+    assert list(response.iter_lines(max_line_length=None)) == ["A" * (1024 * 1024 + 1)]
+
+
+@pytest.mark.anyio
+# `aiter_lines` does not close the suspended `aiter_text` generator when it raises.
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnraisableExceptionWarning")
+async def test_aiter_lines_rejects_line_over_limit() -> None:
+    async def content() -> AsyncIterator[bytes]:
+        yield b"A" * 6
+        yield b"A" * 6
+
+    response = httpx2.Response(200, content=content())
+    with pytest.raises(httpx2.DecodingError, match="10 character limit"):
+        [line async for line in response.aiter_lines(max_line_length=10)]
+
+
 def test_sync_streaming_response() -> None:
     response = httpx2.Response(
         200,
