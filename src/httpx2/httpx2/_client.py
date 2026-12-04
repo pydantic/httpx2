@@ -189,7 +189,7 @@ class BaseClient:
     ) -> None:
         event_hooks = {} if event_hooks is None else event_hooks
 
-        self._base_url = self._enforce_trailing_slash(URL(base_url))
+        self.base_url = base_url
 
         self._auth = self._build_auth(auth)
         self._params = QueryParams(params)
@@ -274,7 +274,10 @@ class BaseClient:
 
     @base_url.setter
     def base_url(self, url: URL | str) -> None:
-        self._base_url = self._enforce_trailing_slash(URL(url))
+        base_url = URL(url)
+        if b"?" in base_url.raw_path:
+            raise ValueError("base_url must not include a query string; use params=... instead.")
+        self._base_url = self._enforce_trailing_slash(base_url)
 
     @property
     def headers(self) -> Headers:
