@@ -528,6 +528,7 @@ class BaseClient:
                 # Strip Authorization headers when responses are redirected
                 # away from the origin. (Except for direct HTTP to HTTPS redirects.)
                 headers.pop("Authorization", None)
+            headers.pop("Proxy-Authorization", None)
 
             # Update the Host header.
             headers["Host"] = host_header(url).decode("ascii")
