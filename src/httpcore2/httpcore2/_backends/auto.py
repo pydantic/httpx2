@@ -49,3 +49,6 @@ class AutoBackend(AsyncNetworkBackend):
     async def sleep(self, seconds: float) -> None:  # pragma: no cover
         await self._init_backend()
         return await self._backend.sleep(seconds)
+
+
+AutoBackend.__module__ = "httpcore2"

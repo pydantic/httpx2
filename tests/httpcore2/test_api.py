@@ -1,5 +1,6 @@
 import json
 import sys
+from collections.abc import Iterable
 
 import pytest
 from pytest_httpbin.serve import Server
@@ -28,6 +29,34 @@ def test_public_names_report_httpcore2_module() -> None:
     for name in httpcore2.__all__:
         if name != "SOCKET_OPTION":
             assert getattr(httpcore2, name).__module__ == "httpcore2"
+
+
+@pytest.mark.anyio
+async def test_auto_backend_subclass(httpbin: Server) -> None:
+    connected: list[tuple[str, int]] = []
+
+    class RecordingAutoBackend(httpcore2.AutoBackend):
+        async def connect_tcp(
+            self,
+            host: str,
+            port: int,
+            timeout: float | None = None,
+            local_address: str | None = None,
+            socket_options: Iterable[httpcore2.SOCKET_OPTION] | None = None,
+        ) -> httpcore2.AsyncNetworkStream:
+            connected.append((host, port))
+            return await super().connect_tcp(
+                host=host,
+                port=port,
+                timeout=timeout,
+                local_address=local_address,
+                socket_options=socket_options,
+            )
+
+    async with httpcore2.AsyncConnectionPool(network_backend=RecordingAutoBackend()) as pool:
+        response = await pool.request("GET", httpbin.url)
+        assert response.status == 200
+        assert connected == [(httpbin.host, httpbin.port)]
 
 
 @pytest.fixture
