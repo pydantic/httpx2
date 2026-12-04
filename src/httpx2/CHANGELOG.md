@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## 2.17.2 (December 4th, 2026)
+
+No changes since `2.17.1`. Version bumped to stay in lockstep with `httpcore2`.
+
 ## 2.17.1 (December 2nd, 2026)
 
 No changes since `2.17.0`. Version bumped to stay in lockstep with `httpcore2`.
