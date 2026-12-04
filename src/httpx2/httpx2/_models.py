@@ -26,6 +26,7 @@ from typing import Any, Self, TypeVar, overload
 from ._content import ByteStream, UnattachedStream, encode_request, encode_response
 from ._cookies import MAX_PATH_LENGTH, IndexedCookieJar
 from ._decoders import (
+    DEFAULT_MAX_LINE_LENGTH,
     ByteChunker,
     ContentDecoder,
     IdentityDecoder,
@@ -36,6 +37,7 @@ from ._decoders import (
 )
 from ._exceptions import (
     CookieConflict,
+    DecodingError,
     HTTPStatusError,
     RequestNotRead,
     ResponseNotRead,
@@ -931,8 +933,8 @@ class Response:
             for chunk in chunker.flush():
                 yield chunk
 
-    def iter_lines(self) -> Iterator[str]:
-        decoder = LineDecoder()
+    def iter_lines(self, max_line_length: int | None = DEFAULT_MAX_LINE_LENGTH) -> Iterator[str]:
+        decoder = LineDecoder(max_line_length)
         with request_context(request=self._request):
             for text in self.iter_text():
                 for line in decoder.decode(text):
@@ -1052,13 +1054,24 @@ class Response:
             for chunk in chunker.flush():
                 yield chunk
 
-    async def aiter_lines(self) -> AsyncIterator[str]:
-        decoder = LineDecoder()
+    async def aiter_lines(self, max_line_length: int | None = DEFAULT_MAX_LINE_LENGTH) -> AsyncIterator[str]:
+        text_decoder = TextDecoder(encoding=self.encoding or "utf-8")
+        line_decoder = LineDecoder(max_line_length)
+        byte_stream = self.aiter_bytes()
         with request_context(request=self._request):
-            async for text in self.aiter_text():
-                for line in decoder.decode(text):
-                    yield line
-            for line in decoder.flush():
+            try:
+                async for byte_content in byte_stream:
+                    text = text_decoder.decode(byte_content)
+                    for line in line_decoder.decode(text):
+                        yield line
+                text = text_decoder.flush()
+                for line in line_decoder.decode(text):
+                    yield line  # pragma: no cover
+            except DecodingError:
+                if isinstance(byte_stream, AsyncGenerator):
+                    await byte_stream.aclose()
+                raise
+            for line in line_decoder.flush():
                 yield line
 
     async def aiter_raw(self, chunk_size: int | None = None) -> AsyncGenerator[bytes, None]:
