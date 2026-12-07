@@ -69,3 +69,12 @@ client = httpx2.Client(timeout=timeout)
 
 response = client.get('http://example.com/')
 ```
+
+To override a single timeout while keeping the library defaults for the rest, use `dataclasses.replace()` with `httpx2.DEFAULT_TIMEOUT`:
+
+```python
+import dataclasses
+
+timeout = dataclasses.replace(httpx2.DEFAULT_TIMEOUT, read=30.0)
+client = httpx2.Client(timeout=timeout)
+```
