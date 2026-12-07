@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## 2.18.1 (December 7th, 2026)
+
+### Fixed
+
+* Only set `ssl.VERIFY_X509_PARTIAL_CHAIN` and `ssl.VERIFY_X509_STRICT` on the default Linux SSL context on Python 3.13+, matching stdlib `ssl.create_default_context()` on Python 3.11 and 3.12.
+  ([#1400](https://github.com/pydantic/httpx2/pull/1400))
+* Map mid-stream `ssl.SSLError` exceptions to `ReadError` and `WriteError` in `AnyIOStream.read()` and `AnyIOStream.write()`.
+  ([#1396](https://github.com/pydantic/httpx2/pull/1396))
+
 ## 2.18.0 (December 4th, 2026)
 
 ### Added
