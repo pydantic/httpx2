@@ -576,15 +576,16 @@ class HTTP2ConnectionByteStream:
         except BaseException as exc:
             self._exhausted = True
             try:
-                if self._trace is not None:
-                    trace = self._trace
-                    self._trace = None
-                    await trace.__aexit__(type(exc), exc, exc.__traceback__)
-            finally:
-                await self.aclose()
-            if isinstance(exc, StopAsyncIteration):
-                raise RuntimeError("iterator raised StopAsyncIteration") from exc
-            raise
+                try:
+                    if self._trace is not None:
+                        trace = self._trace
+                        self._trace = None
+                        await trace.__aexit__(type(exc), exc, exc.__traceback__)
+                finally:
+                    await self.aclose()
+                raise
+            except StopAsyncIteration as stop_exc:
+                raise RuntimeError("iterator raised StopAsyncIteration") from stop_exc
         raise StopAsyncIteration
 
     async def aclose(self) -> None:

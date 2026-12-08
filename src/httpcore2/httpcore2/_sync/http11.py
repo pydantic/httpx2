@@ -319,15 +319,16 @@ class HTTP11ConnectionByteStream:
         except BaseException as exc:
             self._exhausted = True
             try:
-                if self._trace is not None:
-                    trace = self._trace
-                    self._trace = None
-                    trace.__exit__(type(exc), exc, exc.__traceback__)
-            finally:
-                self.close()
-            if isinstance(exc, StopIteration):
-                raise RuntimeError("iterator raised StopIteration") from exc
-            raise
+                try:
+                    if self._trace is not None:
+                        trace = self._trace
+                        self._trace = None
+                        trace.__exit__(type(exc), exc, exc.__traceback__)
+                finally:
+                    self.close()
+                raise
+            except StopIteration as stop_exc:
+                raise RuntimeError("iterator raised StopIteration") from stop_exc
         raise StopIteration
 
     def close(self) -> None:
