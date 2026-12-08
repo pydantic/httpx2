@@ -288,7 +288,7 @@ class HTTP11ConnectionByteStream:
     def __init__(self, connection: HTTP11Connection, request: Request) -> None:
         self._connection = connection
         self._request = request
-        self._timeout: float | None = request.extensions.get("timeout", {}).get("read", None)
+        self._timeout: float | None = None
         self._trace: Trace | None = None
         self._exhausted = False
         self._closed = False
@@ -305,6 +305,7 @@ class HTTP11ConnectionByteStream:
                 trace = Trace("receive_response_body", logger, self._request, kwargs)
                 trace.__enter__()
                 self._trace = trace
+                self._timeout = self._request.extensions.get("timeout", {}).get("read", None)
             while True:
                 event = self._connection._receive_event(timeout=self._timeout)
                 if isinstance(event, h11.Data):
@@ -324,6 +325,8 @@ class HTTP11ConnectionByteStream:
                     trace.__exit__(type(exc), exc, exc.__traceback__)
             finally:
                 self.close()
+            if isinstance(exc, StopIteration):
+                raise RuntimeError("iterator raised StopIteration") from exc
             raise
         raise StopIteration
 

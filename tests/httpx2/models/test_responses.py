@@ -1185,3 +1185,14 @@ async def test_aiter_closes_response_when_stream_aiter_raises() -> None:
         await anext(bytes_response.aiter_bytes())
     assert bytes_stream.closed
     assert bytes_response.is_closed
+
+
+@pytest.mark.anyio
+async def test_aiter_lines_closes_response_before_yielding_final_line() -> None:
+    async def body() -> AsyncIterator[bytes]:
+        yield b"final line without newline"
+
+    response = httpx2.Response(200, content=body())
+    seen = [(line, response.is_closed) async for line in response.aiter_lines()]
+
+    assert seen == [("final line without newline", True)]

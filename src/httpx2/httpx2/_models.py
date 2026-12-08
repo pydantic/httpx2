@@ -1012,8 +1012,8 @@ class Response:
                 for decoded in ctx.flush():
                     for chunk in chunker.decode(decoded):
                         yield chunk  # pragma: no cover
-                for chunk in chunker.flush():
-                    yield chunk
+            for chunk in chunker.flush():
+                yield chunk
 
     async def aiter_text(self, chunk_size: int | None = None) -> AsyncGenerator[str, None]:
         """
@@ -1034,11 +1034,11 @@ class Response:
                     text_content = decoder.decode(byte_content)
                     for chunk in chunker.decode(text_content):
                         yield chunk  # pragma: no cover  # zlib/gzip flush returns empty bytes
-                text_content = decoder.flush()
-                for chunk in chunker.decode(text_content):
-                    yield chunk  # pragma: no cover
-                for chunk in chunker.flush():
-                    yield chunk
+            text_content = decoder.flush()
+            for chunk in chunker.decode(text_content):
+                yield chunk  # pragma: no cover
+            for chunk in chunker.flush():
+                yield chunk
 
     async def aiter_lines(self, max_line_length: int | None = DEFAULT_MAX_LINE_LENGTH) -> AsyncGenerator[str, None]:
         text_decoder = TextDecoder(encoding=self.encoding or "utf-8")
@@ -1054,11 +1054,11 @@ class Response:
                     text = text_decoder.decode(byte_content)
                     for line in line_decoder.decode(text):
                         yield line  # pragma: no cover  # zlib/gzip flush returns empty bytes
-                text = text_decoder.flush()
-                for line in line_decoder.decode(text):
-                    yield line  # pragma: no cover
-                for line in line_decoder.flush():
-                    yield line
+            text = text_decoder.flush()
+            for line in line_decoder.decode(text):
+                yield line  # pragma: no cover
+            for line in line_decoder.flush():
+                yield line
 
     async def aiter_raw(self, chunk_size: int | None = None) -> AsyncGenerator[bytes, None]:
         """
@@ -1339,7 +1339,7 @@ class _AsyncStreamContext:
     def __init__(self, response: Response) -> None:
         self._response = response
         self.stream: AsyncIterator[bytes] = _SingleChunkAsyncIterator(b"")
-        self._decoder: ContentDecoder = IdentityDecoder()
+        self.decoder: ContentDecoder = IdentityDecoder()
         self._owns_stream = False
 
     def decode(self, raw_stream_bytes: bytes) -> Iterable[bytes]:
@@ -1347,10 +1347,10 @@ class _AsyncStreamContext:
             return ()  # an empty first chunk would defeat `DeflateDecoder`'s raw-deflate fallback
         if self._owns_stream:
             self._response._num_bytes_downloaded += len(raw_stream_bytes)
-        return self._decoder.decode(raw_stream_bytes)
+        return self.decoder.decode(raw_stream_bytes)
 
     def flush(self) -> Iterator[bytes]:
-        return self._decoder.flush()
+        return self.decoder.flush()
 
     async def __aenter__(self) -> Self:
         response = self._response
@@ -1358,7 +1358,7 @@ class _AsyncStreamContext:
             self.stream = _SingleChunkAsyncIterator(response._content)
             return self
 
-        self._decoder = response._get_content_decoder()
+        self.decoder = response._get_content_decoder()
         if response.is_stream_consumed:
             raise StreamConsumed()
         if response.is_closed:

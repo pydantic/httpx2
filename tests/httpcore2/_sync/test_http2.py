@@ -607,3 +607,27 @@ def test_http2_stream_early_exit() -> None:
         with pytest.raises(StopIteration):
             iterator.__next__()
     gc.collect()
+
+
+
+def test_http2_trace_raising_stop_iteration_surfaces_runtime_error() -> None:
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    stream = httpcore2.MockStream(
+        [
+            hyperframe.frame.SettingsFrame().serialize(),
+            hyperframe.frame.HeadersFrame(
+                stream_id=1,
+                data=hpack.Encoder().encode([(b":status", b"200")]),
+                flags=["END_HEADERS"],
+            ).serialize(),
+            hyperframe.frame.DataFrame(stream_id=1, data=b"Hello", flags=["END_STREAM"]).serialize(),
+        ]
+    )
+
+    def trace(name: str, kwargs: dict[str, object]) -> None:
+        if name == "http2.receive_response_body.started":
+            raise StopIteration
+
+    with httpcore2.HTTP2Connection(origin=origin, stream=stream) as conn:
+        with pytest.raises(RuntimeError, match="Stop"):
+            conn.request("GET", "https://example.com/", extensions={"trace": trace})

@@ -437,16 +437,16 @@ class PoolByteStream:
     def close(self) -> None:
         if not self._closed:
             self._closed = True
-            with ShieldCancellation():
-                try:
+            try:
+                with ShieldCancellation():
                     if hasattr(self._stream, "close"):
                         self._stream.close()
-                finally:
-                    with self._pool._optional_thread_lock:
-                        self._pool._requests.remove(self._pool_request)
-                        closing = self._pool._assign_requests_to_connections()
+            finally:
+                with self._pool._optional_thread_lock:
+                    self._pool._requests.remove(self._pool_request)
+                    closing = self._pool._assign_requests_to_connections()
 
-                    self._pool._close_connections(closing)
+                self._pool._close_connections(closing)
 
 
 ConnectionPool.__module__ = "httpcore2"

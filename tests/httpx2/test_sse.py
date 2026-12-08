@@ -628,3 +628,64 @@ async def test_sse_async_stops_yielding_after_close() -> None:
             assert await anext(events) == httpx2.ServerSentEvent(data="first")
         with pytest.raises(StopAsyncIteration):
             await anext(events)
+
+
+@pytest.mark.anyio
+async def test_sse_async_closes_response_before_yielding_eof_event() -> None:
+    async def chunks() -> AsyncIterator[bytes]:
+        yield b"data: eof-event\n"
+        yield b"\r"
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, content=chunks(), headers={"Content-Type": "text/event-stream"})
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        async with client.sse("http://testserver/sse") as source:
+            seen = [(event.data, source.response.is_closed) async for event in source]
+
+    assert seen == [("eof-event", True)]
+
+
+@pytest.mark.anyio
+async def test_sse_async_closes_all_created_iterators() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200,
+            content=b"data: first\n\ndata: second\n\n",
+            headers={"Content-Type": "text/event-stream"},
+        )
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        async with client.sse("http://testserver/sse") as source:
+            first_iter = aiter(source)
+            assert await anext(first_iter) == httpx2.ServerSentEvent(data="first")
+            _second_iter = aiter(source)
+
+        with pytest.raises(StopAsyncIteration):
+            await anext(first_iter)
+
+
+@pytest.mark.anyio
+async def test_sse_async_attaches_request_when_aclose_raises() -> None:
+    class FailingCloseStream(httpx2.AsyncByteStream):
+        def __init__(self) -> None:
+            self._failed = False
+
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield b"data: " + b"A" * 100 + b"\n\n"
+
+        async def aclose(self) -> None:
+            if not self._failed:
+                self._failed = True
+                raise RuntimeError("close failed")
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, stream=FailingCloseStream(), headers={"Content-Type": "text/event-stream"})
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        async with client.sse("http://testserver/sse", max_event_size=50) as source:
+            with pytest.raises(RuntimeError, match="close failed") as exc_info:
+                [event async for event in source]
+
+    assert isinstance(exc_info.value.__context__, httpx2.SSEError)
+    assert exc_info.value.__context__.request.url == "http://testserver/sse"

@@ -582,6 +582,8 @@ class HTTP2ConnectionByteStream:
                     trace.__exit__(type(exc), exc, exc.__traceback__)
             finally:
                 self.close()
+            if isinstance(exc, StopIteration):
+                raise RuntimeError("iterator raised StopIteration") from exc
             raise
         raise StopIteration
 

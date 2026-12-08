@@ -33,8 +33,8 @@ from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 
 from ._config import DEFAULT_MAX_EVENT_SIZE_BYTES
-from ._decoders import TextDecoder
-from ._exceptions import TransportError, request_context
+from ._decoders import ContentDecoder, TextDecoder
+from ._exceptions import HTTPError, TransportError, request_context
 from ._models import Response, _AsyncStreamContext
 
 __all__ = ["EventSource", "SSEError", "ServerSentEvent"]
@@ -198,7 +198,7 @@ class EventSource:
     def __init__(self, response: Response, max_event_size: int | None = DEFAULT_MAX_EVENT_SIZE_BYTES) -> None:
         self._response = response
         self._max_event_size = max_event_size
-        self._iterator: _AsyncEventSourceIterator | None = None
+        self._iterators: set[_AsyncEventSourceIterator] = set()
 
     @property
     def response(self) -> Response:
@@ -220,20 +220,25 @@ class EventSource:
     def __aiter__(self) -> AsyncIterator[ServerSentEvent]:
         with request_context(request=self._response.request):
             self._check_content_type()
-        iterator = _AsyncEventSourceIterator(self._response, self._max_event_size)
-        self._iterator = iterator
+        iterator = _AsyncEventSourceIterator(self._response, self._max_event_size, self._iterators)
+        self._iterators.add(iterator)
         return iterator
 
     async def _aclose(self) -> None:
-        if self._iterator is not None:
-            iterator = self._iterator
-            self._iterator = None
-            await iterator.aclose()
+        with request_context(request=self._response.request):
+            for iterator in list(self._iterators):
+                await iterator.aclose()
 
 
 class _AsyncEventSourceIterator(AsyncIterator[ServerSentEvent]):
-    def __init__(self, response: Response, max_event_size: int | None) -> None:
+    def __init__(
+        self,
+        response: Response,
+        max_event_size: int | None,
+        owner_iterators: set[_AsyncEventSourceIterator],
+    ) -> None:
         self._response = response
+        self._owner_iterators = owner_iterators
         self._stream_ctx: _AsyncStreamContext | None = None
         self._text_decoder = TextDecoder(encoding=response.encoding or "utf-8")
         self._parser = _SSEParser(max_event_size)
@@ -245,8 +250,8 @@ class _AsyncEventSourceIterator(AsyncIterator[ServerSentEvent]):
             text = self._text_decoder.decode(byte_content)
             yield from self._parser.decode(text)
 
-    def _decode_eof(self, ctx: _AsyncStreamContext) -> Iterator[ServerSentEvent]:
-        for byte_content in ctx.flush():
+    def _decode_eof(self, decoder: ContentDecoder) -> Iterator[ServerSentEvent]:
+        for byte_content in decoder.flush():
             text = self._text_decoder.decode(byte_content)
             yield from self._parser.decode(text)
         text = self._text_decoder.flush()
@@ -260,7 +265,6 @@ class _AsyncEventSourceIterator(AsyncIterator[ServerSentEvent]):
                 if event is not None:
                     return event
                 if self._done:
-                    await self._close_stream()
                     break
 
                 if self._stream_ctx is None:
@@ -272,16 +276,21 @@ class _AsyncEventSourceIterator(AsyncIterator[ServerSentEvent]):
                     raw_stream_bytes = await self._stream_ctx.stream.__anext__()
                 except StopAsyncIteration:
                     self._done = True
-                    self._events = self._decode_eof(self._stream_ctx)
+                    decoder = self._stream_ctx.decoder
+                    await self._close_stream()
+                    self._events = self._decode_eof(decoder)
                     continue
                 self._events = self._decode_chunk(self._stream_ctx, raw_stream_bytes)
         except BaseException as exc:
+            if isinstance(exc, HTTPError):
+                exc.request = self._response.request
             with request_context(request=self._response.request):
                 await self.aclose()
-                raise exc
+            raise
         raise StopAsyncIteration
 
     async def _close_stream(self) -> None:
+        self._owner_iterators.discard(self)
         if self._stream_ctx is not None:
             ctx = self._stream_ctx
             self._stream_ctx = None

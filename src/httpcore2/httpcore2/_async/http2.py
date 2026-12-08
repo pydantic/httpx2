@@ -582,6 +582,8 @@ class HTTP2ConnectionByteStream:
                     await trace.__aexit__(type(exc), exc, exc.__traceback__)
             finally:
                 await self.aclose()
+            if isinstance(exc, StopAsyncIteration):
+                raise RuntimeError("iterator raised StopAsyncIteration") from exc
             raise
         raise StopAsyncIteration
 

@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterable
+from collections.abc import AsyncGenerator, AsyncIterable
 from typing import Any
 
 import pytest
@@ -382,3 +382,50 @@ async def test_http11_stream_early_exit_trace_and_exhaustion() -> None:
     assert "http11.receive_response_body.started" in called
     assert "http11.receive_response_body.failed" in called
     assert "http11.receive_response_body.complete" not in called
+
+
+@pytest.mark.anyio
+async def test_http11_trace_raising_stop_iteration_surfaces_runtime_error() -> None:
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    stream = httpcore2.AsyncMockStream(
+        [
+            b"HTTP/1.1 200 OK\r\n",
+            b"Content-Type: text/plain\r\n",
+            b"Content-Length: 5\r\n",
+            b"\r\n",
+            b"Hello",
+        ]
+    )
+
+    async def trace(name: str, kwargs: dict[str, Any]) -> None:
+        if name == "http11.receive_response_body.started":
+            raise StopAsyncIteration
+
+    async with httpcore2.AsyncHTTP11Connection(origin=origin, stream=stream) as conn:
+        with pytest.raises(RuntimeError, match="Stop"):
+            await conn.request("GET", "https://example.com/", extensions={"trace": trace})
+
+
+@pytest.mark.anyio
+async def test_http11_aiter_stream_early_close_closes_connection() -> None:
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    stream = httpcore2.AsyncMockStream(
+        [
+            b"HTTP/1.1 200 OK\r\n",
+            b"Content-Type: text/plain\r\n",
+            b"Transfer-Encoding: chunked\r\n",
+            b"\r\n",
+            b"6\r\nHello\n\r\n",
+            b"6\r\nworld!\r\n",
+            b"0\r\n\r\n",
+        ]
+    )
+    async with httpcore2.AsyncHTTP11Connection(origin=origin, stream=stream) as conn:
+        response = await conn.handle_async_request(
+            httpcore2.Request("GET", "https://example.com/", headers={"Host": "example.com"})
+        )
+        chunks = response.aiter_stream()
+        assert isinstance(chunks, AsyncGenerator)
+        assert await chunks.__anext__() == b"Hello\n"
+        await chunks.aclose()
+        assert conn.is_closed()
