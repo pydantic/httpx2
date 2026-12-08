@@ -410,7 +410,8 @@ class Response:
             raise RuntimeError("Attempted to call 'for ... in response.iter_stream()' more than once.")
         self._stream_consumed = True
         try:
-            yield from self.stream
+            for chunk in self.stream:  # noqa: UP028  # avoid double-closing stream on GeneratorExit
+                yield chunk
         except BaseException:
             self.close()
             raise

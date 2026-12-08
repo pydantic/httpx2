@@ -659,10 +659,12 @@ async def test_sse_async_closes_all_created_iterators() -> None:
         async with client.sse("http://testserver/sse") as source:
             first_iter = aiter(source)
             assert await anext(first_iter) == httpx2.ServerSentEvent(data="first")
-            _second_iter = aiter(source)
+            second_iter = aiter(source)
 
         with pytest.raises(StopAsyncIteration):
             await anext(first_iter)
+        with pytest.raises(StopAsyncIteration):
+            await anext(second_iter)
 
 
 @pytest.mark.anyio
