@@ -29,7 +29,6 @@ SOFTWARE.
 from __future__ import annotations
 
 import json as jsonlib
-from collections import deque
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 
@@ -238,50 +237,57 @@ class _AsyncEventSourceIterator(AsyncIterator[ServerSentEvent]):
         self._stream_ctx: _AsyncStreamContext | None = None
         self._text_decoder = TextDecoder(encoding=response.encoding or "utf-8")
         self._parser = _SSEParser(max_event_size)
-        self._pending: deque[ServerSentEvent] = deque()
+        self._events: Iterator[ServerSentEvent] = iter(())
         self._done = False
 
+    def _decode_chunk(self, ctx: _AsyncStreamContext, raw_stream_bytes: bytes) -> Iterator[ServerSentEvent]:
+        for byte_content in ctx.decode(raw_stream_bytes):
+            text = self._text_decoder.decode(byte_content)
+            yield from self._parser.decode(text)
+
+    def _decode_eof(self, ctx: _AsyncStreamContext) -> Iterator[ServerSentEvent]:
+        for byte_content in ctx.flush():
+            text = self._text_decoder.decode(byte_content)
+            yield from self._parser.decode(text)
+        text = self._text_decoder.flush()
+        yield from self._parser.decode(text)
+        yield from self._parser.flush()
+
     async def __anext__(self) -> ServerSentEvent:
-        if self._pending:
-            return self._pending.popleft()
-        if self._done:
-            raise StopAsyncIteration
-
         try:
-            if self._stream_ctx is None:
-                ctx = _AsyncStreamContext(self._response)
-                await ctx.__aenter__()
-                self._stream_ctx = ctx
+            while True:
+                event = next(self._events, None)
+                if event is not None:
+                    return event
+                if self._done:
+                    await self._close_stream()
+                    break
 
-            stream = self._stream_ctx.stream
-            while not self._pending:
+                if self._stream_ctx is None:
+                    ctx = _AsyncStreamContext(self._response)
+                    await ctx.__aenter__()
+                    self._stream_ctx = ctx
+
                 try:
-                    raw_stream_bytes = await stream.__anext__()
+                    raw_stream_bytes = await self._stream_ctx.stream.__anext__()
                 except StopAsyncIteration:
                     self._done = True
-                    for byte_content in self._stream_ctx.flush():
-                        text = self._text_decoder.decode(byte_content)
-                        self._pending.extend(self._parser.decode(text))
-                    text = self._text_decoder.flush()
-                    self._pending.extend(self._parser.decode(text))
-                    self._pending.extend(self._parser.flush())
-                    await self.aclose()
-                    break
-                for byte_content in self._stream_ctx.decode(raw_stream_bytes):
-                    text = self._text_decoder.decode(byte_content)
-                    self._pending.extend(self._parser.decode(text))
+                    self._events = self._decode_eof(self._stream_ctx)
+                    continue
+                self._events = self._decode_chunk(self._stream_ctx, raw_stream_bytes)
         except BaseException as exc:
             with request_context(request=self._response.request):
                 await self.aclose()
                 raise exc
+        raise StopAsyncIteration
 
-        if not self._pending:
-            raise StopAsyncIteration
-        return self._pending.popleft()
-
-    async def aclose(self) -> None:
-        self._done = True
+    async def _close_stream(self) -> None:
         if self._stream_ctx is not None:
             ctx = self._stream_ctx
             self._stream_ctx = None
             await ctx.__aexit__()
+
+    async def aclose(self) -> None:
+        self._done = True
+        self._events = iter(())
+        await self._close_stream()

@@ -1075,9 +1075,10 @@ class Response:
         self._num_bytes_downloaded = 0
         chunker = ByteChunker(chunk_size=chunk_size)
 
-        stream = self.stream.__aiter__()
+        stream: AsyncIterator[bytes] | None = None
         try:
             with request_context(request=self._request):
+                stream = self.stream.__aiter__()
                 async for raw_stream_bytes in stream:
                     self._num_bytes_downloaded += len(raw_stream_bytes)
                     for chunk in chunker.decode(raw_stream_bytes):
@@ -1367,7 +1368,11 @@ class _AsyncStreamContext:
 
         response.is_stream_consumed = True
         response._num_bytes_downloaded = 0
-        self.stream = response.stream.__aiter__()
+        try:
+            self.stream = response.stream.__aiter__()
+        except BaseException:
+            await response.aclose()
+            raise
         self._owns_stream = True
         return self
 

@@ -594,3 +594,37 @@ async def test_sse_async_with_gzip_stream() -> None:
             events = [event async for event in source]
 
     assert events == [httpx2.ServerSentEvent(data="hello")]
+
+
+@pytest.mark.anyio
+async def test_sse_async_does_not_eagerly_buffer_chunk() -> None:
+    payload = b"data: first\n\ndata: " + b"A" * 100 + b"\n\n"
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, content=payload, headers={"Content-Type": "text/event-stream"})
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        async with client.sse("http://testserver/sse", max_event_size=50) as source:
+            events = aiter(source)
+            assert await anext(events) == httpx2.ServerSentEvent(data="first")
+            with pytest.raises(httpx2.SSEError, match="50 byte limit"):
+                await anext(events)
+            with pytest.raises(StopAsyncIteration):
+                await anext(events)
+
+
+@pytest.mark.anyio
+async def test_sse_async_stops_yielding_after_close() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200,
+            content=b"data: first\n\ndata: second\n\n",
+            headers={"Content-Type": "text/event-stream"},
+        )
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        async with client.sse("http://testserver/sse") as source:
+            events = aiter(source)
+            assert await anext(events) == httpx2.ServerSentEvent(data="first")
+        with pytest.raises(StopAsyncIteration):
+            await anext(events)

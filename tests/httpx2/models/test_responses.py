@@ -1158,3 +1158,30 @@ async def test_aiter_text_and_lines_with_gzip_stream() -> None:
 
     lines_response = httpx2.Response(200, headers={"Content-Encoding": "gzip"}, content=body())
     assert [line async for line in lines_response.aiter_lines()] == ["Hello", "world!"]
+
+
+@pytest.mark.anyio
+async def test_aiter_closes_response_when_stream_aiter_raises() -> None:
+    class FailingIterStream(httpx2.AsyncByteStream):
+        def __init__(self) -> None:
+            self.closed = False
+
+        def __aiter__(self) -> AsyncIterator[bytes]:
+            raise RuntimeError("aiter failed")
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    raw_stream = FailingIterStream()
+    raw_response = httpx2.Response(200, stream=raw_stream)
+    with pytest.raises(RuntimeError, match="aiter failed"):
+        await anext(raw_response.aiter_raw())
+    assert raw_stream.closed
+    assert raw_response.is_closed
+
+    bytes_stream = FailingIterStream()
+    bytes_response = httpx2.Response(200, stream=bytes_stream)
+    with pytest.raises(RuntimeError, match="aiter failed"):
+        await anext(bytes_response.aiter_bytes())
+    assert bytes_stream.closed
+    assert bytes_response.is_closed
