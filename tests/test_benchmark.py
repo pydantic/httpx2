@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import gzip
 import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
+import httpcore2
 import httpx2
 from httpx2._decoders import GZipDecoder, LineDecoder
 
@@ -192,3 +194,83 @@ def test_bench_client_get_with_large_cookie_jar(benchmark: BenchmarkFixture) -> 
             client.cookies.set(f"session{i}", f"value{i}", domain=f"site{i % 500}.example.org")
         response = benchmark(lambda: client.get("https://site0.example.org/"))
     assert response.request.headers["Cookie"] == "session0=value0; session500=value500"
+
+
+# --- Async streaming via AsyncMockBackend -----------------------------------------
+
+STREAM_CHUNK_COUNT = 500
+STREAM_TEXT_CHUNK = b"a" * 1023 + b"\n"
+STREAM_SSE_CHUNK = b"data: hello world\n\n"
+
+
+def _http11_chunked_frames(content_type: bytes, chunk: bytes, count: int) -> list[bytes]:
+    framed = b"%x\r\n%s\r\n" % (len(chunk), chunk)
+    return [
+        b"HTTP/1.1 200 OK\r\n",
+        b"Content-Type: " + content_type + b"\r\n",
+        b"Transfer-Encoding: chunked\r\n",
+        b"Connection: close\r\n",
+        b"\r\n",
+        *([framed] * count),
+        b"0\r\n\r\n",
+    ]
+
+
+def test_bench_async_stream_aiter_bytes(benchmark: BenchmarkFixture) -> None:
+    frames = _http11_chunked_frames(b"application/octet-stream", STREAM_TEXT_CHUNK, STREAM_CHUNK_COUNT)
+    transport = httpx2.AsyncHTTPTransport()
+    transport._pool = httpcore2.AsyncConnectionPool(network_backend=httpcore2.AsyncMockBackend(frames))
+
+    async def fetch(client: httpx2.AsyncClient) -> int:
+        total = 0
+        async with client.stream("GET", "http://example.org/stream") as response:
+            async for chunk in response.aiter_bytes():
+                total += len(chunk)
+        return total
+
+    with asyncio.Runner() as runner:
+        client = httpx2.AsyncClient(transport=transport)
+        try:
+            assert benchmark(lambda: runner.run(fetch(client))) == len(STREAM_TEXT_CHUNK) * STREAM_CHUNK_COUNT
+        finally:
+            runner.run(client.aclose())
+
+
+def test_bench_async_stream_aiter_lines(benchmark: BenchmarkFixture) -> None:
+    frames = _http11_chunked_frames(b"text/plain", STREAM_TEXT_CHUNK, STREAM_CHUNK_COUNT)
+    transport = httpx2.AsyncHTTPTransport()
+    transport._pool = httpcore2.AsyncConnectionPool(network_backend=httpcore2.AsyncMockBackend(frames))
+
+    async def fetch(client: httpx2.AsyncClient) -> int:
+        count = 0
+        async with client.stream("GET", "http://example.org/stream") as response:
+            async for _line in response.aiter_lines():
+                count += 1
+        return count
+
+    with asyncio.Runner() as runner:
+        client = httpx2.AsyncClient(transport=transport)
+        try:
+            assert benchmark(lambda: runner.run(fetch(client))) == STREAM_CHUNK_COUNT
+        finally:
+            runner.run(client.aclose())
+
+
+def test_bench_async_stream_sse(benchmark: BenchmarkFixture) -> None:
+    frames = _http11_chunked_frames(b"text/event-stream", STREAM_SSE_CHUNK, STREAM_CHUNK_COUNT)
+    transport = httpx2.AsyncHTTPTransport()
+    transport._pool = httpcore2.AsyncConnectionPool(network_backend=httpcore2.AsyncMockBackend(frames))
+
+    async def fetch(client: httpx2.AsyncClient) -> int:
+        count = 0
+        async with client.sse("http://example.org/sse") as source:
+            async for _event in source:
+                count += 1
+        return count
+
+    with asyncio.Runner() as runner:
+        client = httpx2.AsyncClient(transport=transport)
+        try:
+            assert benchmark(lambda: runner.run(fetch(client))) == STREAM_CHUNK_COUNT
+        finally:
+            runner.run(client.aclose())
