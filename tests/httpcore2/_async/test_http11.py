@@ -1,3 +1,6 @@
+from collections.abc import AsyncIterable
+from typing import Any
+
 import pytest
 
 import httpcore2
@@ -346,3 +349,36 @@ async def test_http11_header_sub_100kb() -> None:
         response = await conn.request("GET", "https://example.com/")
         assert response.status == 200
         assert response.content == b""
+
+
+@pytest.mark.anyio
+async def test_http11_stream_early_exit_trace_and_exhaustion() -> None:
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    stream = httpcore2.AsyncMockStream(
+        [
+            b"HTTP/1.1 200 OK\r\n",
+            b"Content-Type: text/plain\r\n",
+            b"Transfer-Encoding: chunked\r\n",
+            b"\r\n",
+            b"6\r\nHello\n\r\n",
+            b"6\r\nworld!\r\n",
+            b"0\r\n\r\n",
+        ]
+    )
+    called: list[str] = []
+
+    async def trace(name: str, kwargs: dict[str, Any]) -> None:
+        called.append(name)
+
+    async with httpcore2.AsyncHTTP11Connection(origin=origin, stream=stream) as conn:
+        async with conn.stream("GET", "https://example.com/", extensions={"trace": trace}) as response:
+            assert isinstance(response.stream, AsyncIterable)
+            iterator = response.stream.__aiter__()
+            assert await iterator.__anext__() == b"Hello\n"
+
+        with pytest.raises(StopAsyncIteration):
+            await iterator.__anext__()
+
+    assert "http11.receive_response_body.started" in called
+    assert "http11.receive_response_body.failed" in called
+    assert "http11.receive_response_body.complete" not in called

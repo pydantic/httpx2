@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+import gzip
 import json
 import pickle
 from collections.abc import AsyncIterator, Iterator
@@ -1143,3 +1144,17 @@ def test_response_decode_text_using_explicit_encoding() -> None:
     assert response.reason_phrase == "OK"
     assert response.encoding == "cp1252"
     assert response.text == text
+
+
+@pytest.mark.anyio
+async def test_aiter_text_and_lines_with_gzip_stream() -> None:
+    compressed = gzip.compress(b"Hello\nworld!")
+
+    async def body() -> AsyncIterator[bytes]:
+        yield compressed
+
+    text_response = httpx2.Response(200, headers={"Content-Encoding": "gzip"}, content=body())
+    assert [chunk async for chunk in text_response.aiter_text()] == ["Hello\nworld!"]
+
+    lines_response = httpx2.Response(200, headers={"Content-Encoding": "gzip"}, content=body())
+    assert [line async for line in lines_response.aiter_lines()] == ["Hello", "world!"]

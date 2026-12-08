@@ -5,7 +5,7 @@ import logging
 import ssl
 import time
 import types
-from collections.abc import AsyncGenerator, AsyncIterable
+from collections.abc import AsyncIterable, AsyncIterator
 from typing import Any, Self
 
 import h11
@@ -186,17 +186,6 @@ class AsyncHTTP11Connection(AsyncConnectionInterface):
 
         return http_version, event.status_code, event.reason, headers, trailing_data
 
-    async def _receive_response_body(self, request: Request) -> AsyncGenerator[bytes]:
-        timeouts = request.extensions.get("timeout", {})
-        timeout = timeouts.get("read", None)
-
-        while True:
-            event = await self._receive_event(timeout=timeout)
-            if isinstance(event, h11.Data):
-                yield bytes(event.data)
-            elif isinstance(event, (h11.EndOfMessage, h11.PAUSED)):
-                break
-
     async def _receive_event(self, timeout: float | None = None) -> h11.Event | type[h11.PAUSED]:
         while True:
             with map_exceptions({h11.RemoteProtocolError: RemoteProtocolError}):
@@ -299,28 +288,58 @@ class HTTP11ConnectionByteStream:
     def __init__(self, connection: AsyncHTTP11Connection, request: Request) -> None:
         self._connection = connection
         self._request = request
+        self._timeout: float | None = request.extensions.get("timeout", {}).get("read", None)
+        self._trace: Trace | None = None
+        self._exhausted = False
         self._closed = False
 
-    async def __aiter__(self) -> AsyncGenerator[bytes]:
-        kwargs = {"request": self._request}
+    def __aiter__(self) -> AsyncIterator[bytes]:
+        return self
+
+    async def __anext__(self) -> bytes:
+        if self._exhausted or self._closed:
+            raise StopAsyncIteration
         try:
-            async with Trace("receive_response_body", logger, self._request, kwargs):
-                async with safe_async_iterate(self._connection._receive_response_body(**kwargs)) as iterator:
-                    async for chunk in iterator:
-                        yield chunk
+            if self._trace is None:
+                kwargs = {"request": self._request}
+                trace = Trace("receive_response_body", logger, self._request, kwargs)
+                await trace.__aenter__()
+                self._trace = trace
+            while True:
+                event = await self._connection._receive_event(timeout=self._timeout)
+                if isinstance(event, h11.Data):
+                    return bytes(event.data)
+                elif isinstance(event, (h11.EndOfMessage, h11.PAUSED)):
+                    self._exhausted = True
+                    trace = self._trace
+                    self._trace = None
+                    await trace.__aexit__()
+                    break
         except BaseException as exc:
-            # If we get an exception while streaming the response,
-            # we want to close the response (and possibly the connection)
-            # before raising that exception.
-            with AsyncShieldCancellation():
+            self._exhausted = True
+            try:
+                if self._trace is not None:
+                    trace = self._trace
+                    self._trace = None
+                    await trace.__aexit__(type(exc), exc, exc.__traceback__)
+            finally:
                 await self.aclose()
-            raise exc
+            raise
+        raise StopAsyncIteration
 
     async def aclose(self) -> None:
-        if not self._closed:
-            self._closed = True
-            async with Trace("response_closed", logger, self._request):
-                await self._connection._response_closed()
+        try:
+            if self._trace is not None:
+                trace = self._trace
+                self._trace = None
+                exc = GeneratorExit()
+                await trace.__aexit__(GeneratorExit, exc, None)
+        finally:
+            if not self._closed:
+                self._closed = True
+                with AsyncShieldCancellation():
+                    async with Trace("response_closed", logger, self._request):
+                        await self._connection._response_closed()
 
 
 class AsyncHTTP11UpgradeStream(AsyncNetworkStream):

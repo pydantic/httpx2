@@ -62,6 +62,8 @@ async def app(scope: Scope, receive: Receive, send: Send) -> None:
         await slow_response(scope, receive, send)
     elif scope["path"].startswith("/stream_response"):
         await stream_response(scope, receive, send)
+    elif scope["path"].startswith("/stream_sse"):
+        await stream_sse(scope, receive, send)
     elif scope["path"].startswith("/status"):
         await status_code(scope, receive, send)
     elif scope["path"].startswith("/echo_body"):
@@ -123,6 +125,19 @@ async def stream_response(scope: Scope, receive: Receive, send: Send) -> None:
     await send({"type": "http.response.body", "body": b"Hello\n", "more_body": True})
     await sleep(0.1)
     await send({"type": "http.response.body", "body": b"world!"})
+
+
+async def stream_sse(scope: Scope, receive: Receive, send: Send) -> None:
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 200,
+            "headers": [[b"content-type", b"text/event-stream"]],
+        }
+    )
+    await send({"type": "http.response.body", "body": b"data: first\n\n", "more_body": True})
+    await sleep(0.1)
+    await send({"type": "http.response.body", "body": b"data: second\n\n"})
 
 
 async def status_code(scope: Scope, receive: Receive, send: Send) -> None:

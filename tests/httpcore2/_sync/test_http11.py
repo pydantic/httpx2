@@ -1,3 +1,6 @@
+from collections.abc import Iterable
+from typing import Any
+
 import pytest
 
 import httpcore2
@@ -346,3 +349,36 @@ def test_http11_header_sub_100kb() -> None:
         response = conn.request("GET", "https://example.com/")
         assert response.status == 200
         assert response.content == b""
+
+
+
+def test_http11_stream_early_exit_trace_and_exhaustion() -> None:
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    stream = httpcore2.MockStream(
+        [
+            b"HTTP/1.1 200 OK\r\n",
+            b"Content-Type: text/plain\r\n",
+            b"Transfer-Encoding: chunked\r\n",
+            b"\r\n",
+            b"6\r\nHello\n\r\n",
+            b"6\r\nworld!\r\n",
+            b"0\r\n\r\n",
+        ]
+    )
+    called: list[str] = []
+
+    def trace(name: str, kwargs: dict[str, Any]) -> None:
+        called.append(name)
+
+    with httpcore2.HTTP11Connection(origin=origin, stream=stream) as conn:
+        with conn.stream("GET", "https://example.com/", extensions={"trace": trace}) as response:
+            assert isinstance(response.stream, Iterable)
+            iterator = response.stream.__iter__()
+            assert iterator.__next__() == b"Hello\n"
+
+        with pytest.raises(StopIteration):
+            iterator.__next__()
+
+    assert "http11.receive_response_body.started" in called
+    assert "http11.receive_response_body.failed" in called
+    assert "http11.receive_response_body.complete" not in called

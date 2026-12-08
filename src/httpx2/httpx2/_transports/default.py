@@ -258,14 +258,27 @@ class HTTPTransport(BaseTransport):
         self._pool.close()
 
 
+class _AsyncResponseStreamIterator(AsyncIterator[bytes]):
+    def __init__(self, stream: AsyncIterator[bytes]) -> None:
+        self._stream = stream
+
+    async def __anext__(self) -> bytes:
+        try:
+            return await self._stream.__anext__()
+        except StopAsyncIteration:
+            raise
+        except Exception:
+            with map_httpcore_exceptions():
+                raise
+
+
 class AsyncResponseStream(AsyncByteStream):
     def __init__(self, httpcore_stream: AsyncIterable[bytes]) -> None:
         self._httpcore_stream = httpcore_stream
 
-    async def __aiter__(self) -> AsyncIterator[bytes]:
+    def __aiter__(self) -> AsyncIterator[bytes]:
         with map_httpcore_exceptions():
-            async for part in self._httpcore_stream:
-                yield part
+            return _AsyncResponseStreamIterator(self._httpcore_stream.__aiter__())
 
     async def aclose(self) -> None:
         if hasattr(self._httpcore_stream, "aclose"):

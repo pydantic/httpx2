@@ -154,14 +154,8 @@ class BoundAsyncStream(AsyncByteStream):
         self._start = start
         self.elapsed: datetime.timedelta | None = None
 
-    async def __aiter__(self) -> AsyncIterator[bytes]:
-        stream = self._stream.__aiter__()
-        try:
-            async for chunk in stream:
-                yield chunk
-        finally:
-            if isinstance(stream, AsyncGenerator):
-                await stream.aclose()
+    def __aiter__(self) -> AsyncIterator[bytes]:
+        return self._stream.__aiter__()
 
     async def aclose(self) -> None:
         self.elapsed = datetime.timedelta(seconds=time.perf_counter() - self._start)
@@ -1727,7 +1721,11 @@ class AsyncClient(BaseClient):
             timeout=timeout,
             extensions=extensions,
         ) as response:
-            yield EventSource(response, max_event_size=max_event_size)
+            source = EventSource(response, max_event_size=max_event_size)
+            try:
+                yield source
+            finally:
+                await source._aclose()
 
     @asynccontextmanager
     async def websocket(

@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import gc
 import sys
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator
 from datetime import timedelta
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Self
 
+import anyio
 import pytest
 
 import httpx2
@@ -138,6 +141,74 @@ def test_streamed_responses_open_at_event_loop_shutdown(
         assert errors == []
 
     asyncio.run(request())
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "iterate",
+    [httpx2.Response.aiter_raw, httpx2.Response.aiter_bytes, httpx2.Response.aiter_text, httpx2.Response.aiter_lines],
+)
+async def test_stream_response_early_exit(
+    server: TestServer, iterate: Callable[[httpx2.Response], AsyncGenerator[bytes | str, None]]
+) -> None:
+    url = server.url.copy_with(path="/stream_response")
+    async with httpx2.AsyncClient() as client, client.stream("GET", url) as response:
+        async with contextlib.aclosing(iterate(response)) as stream:
+            first = await anext(stream)
+            assert first in (b"Hello\n", "Hello\n", "Hello")
+    gc.collect()
+    await anyio.lowlevel.checkpoint()
+
+
+@pytest.mark.anyio
+async def test_cancel_during_stream_iteration(server: TestServer) -> None:
+    url = server.url.copy_with(path="/stream_response")
+    async with httpx2.AsyncClient() as client:
+        with anyio.CancelScope() as scope:
+            async with client.stream("GET", url) as response:
+                async with contextlib.aclosing(response.aiter_lines()) as lines:
+                    async for line in lines:
+                        assert line == "Hello"
+                        scope.cancel()
+                        await anyio.lowlevel.checkpoint()
+        assert response.is_closed
+        next_response = await client.get(server.url)
+        assert next_response.status_code == 200
+    gc.collect()
+    await anyio.lowlevel.checkpoint()
+
+
+@pytest.mark.anyio
+async def test_stream_response_read_timeout() -> None:
+    import httpcore2
+
+    class TimeoutOnSecondReadStream(httpcore2.AsyncNetworkStream):
+        def __init__(self) -> None:
+            self._chunks = [
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n6\r\nHello\n\r\n",
+            ]
+
+        async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            if self._chunks:
+                return self._chunks.pop(0)
+            raise httpcore2.ReadTimeout("timed out")
+
+        async def write(self, buffer: bytes, timeout: float | None = None) -> None:
+            pass
+
+        async def aclose(self) -> None:
+            pass
+
+    class TimeoutBackend(httpcore2.AsyncNetworkBackend):
+        async def connect_tcp(self, *args: Any, **kwargs: Any) -> httpcore2.AsyncNetworkStream:
+            return TimeoutOnSecondReadStream()
+
+    transport = httpx2.AsyncHTTPTransport()
+    transport._pool = httpcore2.AsyncConnectionPool(network_backend=TimeoutBackend())
+    async with httpx2.AsyncClient(transport=transport) as client:
+        async with client.stream("GET", "http://example.com/") as response:
+            with pytest.raises(httpx2.ReadTimeout):
+                [chunk async for chunk in response.aiter_bytes()]
 
 
 @pytest.mark.anyio

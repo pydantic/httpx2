@@ -4,7 +4,7 @@ import enum
 import logging
 import time
 import types
-from collections.abc import Generator, Iterable
+from collections.abc import Iterable, Iterator
 from typing import Self
 
 import h2.config
@@ -294,22 +294,6 @@ class HTTP2Connection(ConnectionInterface):
 
         return (status_code, headers)
 
-    def _receive_response_body(self, request: Request, stream_id: int) -> Generator[bytes]:
-        """
-        Iterator that returns the bytes of the response body for a given stream ID.
-        """
-        while True:
-            event = self._receive_stream_event(request, stream_id)
-            if isinstance(event, h2.events.DataReceived):
-                assert event.flow_controlled_length is not None
-                assert event.data is not None
-                amount = event.flow_controlled_length
-                self._h2_state.acknowledge_received_data(amount, stream_id)
-                self._write_outgoing_data(request)
-                yield event.data
-            elif isinstance(event, h2.events.StreamEnded):
-                break
-
     def _receive_stream_event(
         self, request: Request, stream_id: int
     ) -> h2.events.ResponseReceived | h2.events.DataReceived | h2.events.StreamEnded:
@@ -558,31 +542,63 @@ class HTTP2ConnectionByteStream:
         self._connection = connection
         self._request = request
         self._stream_id = stream_id
+        self._trace: Trace | None = None
+        self._exhausted = False
         self._closed = False
 
-    def __iter__(self) -> Generator[bytes]:
-        kwargs = {"request": self._request, "stream_id": self._stream_id}
+    def __iter__(self) -> Iterator[bytes]:
+        return self
+
+    def __next__(self) -> bytes:
+        if self._exhausted or self._closed:
+            raise StopIteration
         try:
-            with Trace("receive_response_body", logger, self._request, kwargs):
-                with safe_iterate(
-                    self._connection._receive_response_body(request=self._request, stream_id=self._stream_id)
-                ) as iterator:
-                    for chunk in iterator:
-                        yield chunk
+            if self._trace is None:
+                kwargs = {"request": self._request, "stream_id": self._stream_id}
+                trace = Trace("receive_response_body", logger, self._request, kwargs)
+                trace.__enter__()
+                self._trace = trace
+            while True:
+                event = self._connection._receive_stream_event(self._request, self._stream_id)
+                if isinstance(event, h2.events.DataReceived):
+                    assert event.flow_controlled_length is not None
+                    assert event.data is not None
+                    amount = event.flow_controlled_length
+                    self._connection._h2_state.acknowledge_received_data(amount, self._stream_id)
+                    self._connection._write_outgoing_data(self._request)
+                    return event.data
+                elif isinstance(event, h2.events.StreamEnded):
+                    self._exhausted = True
+                    trace = self._trace
+                    self._trace = None
+                    trace.__exit__()
+                    break
         except BaseException as exc:
-            # If we get an exception while streaming the response,
-            # we want to close the response (and possibly the connection)
-            # before raising that exception.
-            with ShieldCancellation():
+            self._exhausted = True
+            try:
+                if self._trace is not None:
+                    trace = self._trace
+                    self._trace = None
+                    trace.__exit__(type(exc), exc, exc.__traceback__)
+            finally:
                 self.close()
-            raise exc
+            raise
+        raise StopIteration
 
     def close(self) -> None:
-        if not self._closed:
-            self._closed = True
-            kwargs = {"stream_id": self._stream_id}
-            with Trace("response_closed", logger, self._request, kwargs):
-                self._connection._response_closed(stream_id=self._stream_id)
+        try:
+            if self._trace is not None:
+                trace = self._trace
+                self._trace = None
+                exc = GeneratorExit()
+                trace.__exit__(GeneratorExit, exc, None)
+        finally:
+            if not self._closed:
+                self._closed = True
+                kwargs = {"stream_id": self._stream_id}
+                with ShieldCancellation():
+                    with Trace("response_closed", logger, self._request, kwargs):
+                        self._connection._response_closed(stream_id=self._stream_id)
 
 
 HTTP2Connection.__module__ = "httpcore2"

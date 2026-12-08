@@ -29,12 +29,14 @@ SOFTWARE.
 from __future__ import annotations
 
 import json as jsonlib
+from collections import deque
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 
 from ._config import DEFAULT_MAX_EVENT_SIZE_BYTES
+from ._decoders import TextDecoder
 from ._exceptions import TransportError, request_context
-from ._models import Response
+from ._models import Response, _AsyncStreamContext
 
 __all__ = ["EventSource", "SSEError", "ServerSentEvent"]
 
@@ -197,6 +199,7 @@ class EventSource:
     def __init__(self, response: Response, max_event_size: int | None = DEFAULT_MAX_EVENT_SIZE_BYTES) -> None:
         self._response = response
         self._max_event_size = max_event_size
+        self._iterator: _AsyncEventSourceIterator | None = None
 
     @property
     def response(self) -> Response:
@@ -215,12 +218,70 @@ class EventSource:
                 yield from parser.decode(chunk)
             yield from parser.flush()
 
-    async def __aiter__(self) -> AsyncIterator[ServerSentEvent]:
+    def __aiter__(self) -> AsyncIterator[ServerSentEvent]:
         with request_context(request=self._response.request):
             self._check_content_type()
-            parser = _SSEParser(self._max_event_size)
-            async for chunk in self._response.aiter_text():
-                for sse in parser.decode(chunk):
-                    yield sse
-            for sse in parser.flush():
-                yield sse
+        iterator = _AsyncEventSourceIterator(self._response, self._max_event_size)
+        self._iterator = iterator
+        return iterator
+
+    async def _aclose(self) -> None:
+        if self._iterator is not None:
+            iterator = self._iterator
+            self._iterator = None
+            await iterator.aclose()
+
+
+class _AsyncEventSourceIterator(AsyncIterator[ServerSentEvent]):
+    def __init__(self, response: Response, max_event_size: int | None) -> None:
+        self._response = response
+        self._stream_ctx: _AsyncStreamContext | None = None
+        self._text_decoder = TextDecoder(encoding=response.encoding or "utf-8")
+        self._parser = _SSEParser(max_event_size)
+        self._pending: deque[ServerSentEvent] = deque()
+        self._done = False
+
+    async def __anext__(self) -> ServerSentEvent:
+        if self._pending:
+            return self._pending.popleft()
+        if self._done:
+            raise StopAsyncIteration
+
+        try:
+            if self._stream_ctx is None:
+                ctx = _AsyncStreamContext(self._response)
+                await ctx.__aenter__()
+                self._stream_ctx = ctx
+
+            stream = self._stream_ctx.stream
+            while not self._pending:
+                try:
+                    raw_stream_bytes = await stream.__anext__()
+                except StopAsyncIteration:
+                    self._done = True
+                    for byte_content in self._stream_ctx.flush():
+                        text = self._text_decoder.decode(byte_content)
+                        self._pending.extend(self._parser.decode(text))
+                    text = self._text_decoder.flush()
+                    self._pending.extend(self._parser.decode(text))
+                    self._pending.extend(self._parser.flush())
+                    await self.aclose()
+                    break
+                for byte_content in self._stream_ctx.decode(raw_stream_bytes):
+                    text = self._text_decoder.decode(byte_content)
+                    self._pending.extend(self._parser.decode(text))
+        except BaseException as exc:
+            with request_context(request=self._response.request):
+                await self.aclose()
+                raise exc
+
+        if not self._pending:
+            raise StopAsyncIteration
+        return self._pending.popleft()
+
+    async def aclose(self) -> None:
+        self._done = True
+        if self._stream_ctx is not None:
+            ctx = self._stream_ctx
+            self._stream_ctx = None
+            await ctx.__aexit__()

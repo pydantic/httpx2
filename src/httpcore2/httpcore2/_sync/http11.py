@@ -5,7 +5,7 @@ import logging
 import ssl
 import time
 import types
-from collections.abc import Generator, Iterable
+from collections.abc import Iterable, Iterator
 from typing import Any, Self
 
 import h11
@@ -186,17 +186,6 @@ class HTTP11Connection(ConnectionInterface):
 
         return http_version, event.status_code, event.reason, headers, trailing_data
 
-    def _receive_response_body(self, request: Request) -> Generator[bytes]:
-        timeouts = request.extensions.get("timeout", {})
-        timeout = timeouts.get("read", None)
-
-        while True:
-            event = self._receive_event(timeout=timeout)
-            if isinstance(event, h11.Data):
-                yield bytes(event.data)
-            elif isinstance(event, (h11.EndOfMessage, h11.PAUSED)):
-                break
-
     def _receive_event(self, timeout: float | None = None) -> h11.Event | type[h11.PAUSED]:
         while True:
             with map_exceptions({h11.RemoteProtocolError: RemoteProtocolError}):
@@ -299,28 +288,58 @@ class HTTP11ConnectionByteStream:
     def __init__(self, connection: HTTP11Connection, request: Request) -> None:
         self._connection = connection
         self._request = request
+        self._timeout: float | None = request.extensions.get("timeout", {}).get("read", None)
+        self._trace: Trace | None = None
+        self._exhausted = False
         self._closed = False
 
-    def __iter__(self) -> Generator[bytes]:
-        kwargs = {"request": self._request}
+    def __iter__(self) -> Iterator[bytes]:
+        return self
+
+    def __next__(self) -> bytes:
+        if self._exhausted or self._closed:
+            raise StopIteration
         try:
-            with Trace("receive_response_body", logger, self._request, kwargs):
-                with safe_iterate(self._connection._receive_response_body(**kwargs)) as iterator:
-                    for chunk in iterator:
-                        yield chunk
+            if self._trace is None:
+                kwargs = {"request": self._request}
+                trace = Trace("receive_response_body", logger, self._request, kwargs)
+                trace.__enter__()
+                self._trace = trace
+            while True:
+                event = self._connection._receive_event(timeout=self._timeout)
+                if isinstance(event, h11.Data):
+                    return bytes(event.data)
+                elif isinstance(event, (h11.EndOfMessage, h11.PAUSED)):
+                    self._exhausted = True
+                    trace = self._trace
+                    self._trace = None
+                    trace.__exit__()
+                    break
         except BaseException as exc:
-            # If we get an exception while streaming the response,
-            # we want to close the response (and possibly the connection)
-            # before raising that exception.
-            with ShieldCancellation():
+            self._exhausted = True
+            try:
+                if self._trace is not None:
+                    trace = self._trace
+                    self._trace = None
+                    trace.__exit__(type(exc), exc, exc.__traceback__)
+            finally:
                 self.close()
-            raise exc
+            raise
+        raise StopIteration
 
     def close(self) -> None:
-        if not self._closed:
-            self._closed = True
-            with Trace("response_closed", logger, self._request):
-                self._connection._response_closed()
+        try:
+            if self._trace is not None:
+                trace = self._trace
+                self._trace = None
+                exc = GeneratorExit()
+                trace.__exit__(GeneratorExit, exc, None)
+        finally:
+            if not self._closed:
+                self._closed = True
+                with ShieldCancellation():
+                    with Trace("response_closed", logger, self._request):
+                        self._connection._response_closed()
 
 
 class HTTP11UpgradeStream(NetworkStream):

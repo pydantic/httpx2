@@ -84,6 +84,7 @@ class Trace:
                 message = f"{name} {args}"
             self.logger.debug(message)
 
+    # `__aenter__`/`__aexit__` must not hold a cancel scope; byte streams split them across `__anext__` and `aclose`.
     async def __aenter__(self) -> Self:
         if self.should_trace:
             info = self.kwargs

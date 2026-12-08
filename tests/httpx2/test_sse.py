@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+import gc
+import gzip
 from collections.abc import AsyncIterator, Iterator
+from typing import TYPE_CHECKING
 
+import anyio
 import pytest
 
 import httpx2
+
+if TYPE_CHECKING:
+    from conftest import TestServer
 
 SSE_BODY = b": this is a comment\nevent: ping\ndata: hello\nid: 1\nretry: 500\n\ndata: first\ndata: second\n\n"
 
@@ -515,3 +522,75 @@ def test_many_chunks_without_line_separator() -> None:
             (event,) = list(source)
 
     assert event.data == b"".join(parts).decode()
+
+
+@pytest.mark.anyio
+async def test_sse_early_exit(server: TestServer) -> None:
+    url = server.url.copy_with(path="/stream_sse")
+    async with httpx2.AsyncClient() as client, client.sse(url) as source:
+        async for event in source:
+            assert event == httpx2.ServerSentEvent(data="first")
+            break
+    gc.collect()
+    await anyio.lowlevel.checkpoint()
+
+
+@pytest.mark.anyio
+async def test_max_event_size_rejects_oversized_event_async() -> None:
+    async def chunks() -> AsyncIterator[bytes]:
+        yield b"data: " + b"A" * 100 + b"\n\n"
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, content=chunks(), headers={"Content-Type": "text/event-stream"})
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        async with client.sse("http://testserver/sse", max_event_size=50) as source:
+            with pytest.raises(httpx2.SSEError, match="50 byte limit"):
+                [event async for event in source]
+            assert source.response.is_closed
+
+
+@pytest.mark.anyio
+async def test_sse_early_exit_closes_custom_async_generator() -> None:
+    closed = False
+
+    async def chunks() -> AsyncIterator[bytes]:
+        nonlocal closed
+        try:
+            yield b"data: first\n\n"
+        finally:
+            await anyio.lowlevel.checkpoint()
+            closed = True
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, content=chunks(), headers={"Content-Type": "text/event-stream"})
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        async with client.sse("http://testserver/sse") as source:
+            async for event in source:
+                assert event == httpx2.ServerSentEvent(data="first")
+                break
+    assert closed
+    gc.collect()
+    await anyio.lowlevel.checkpoint()
+
+
+@pytest.mark.anyio
+async def test_sse_async_with_gzip_stream() -> None:
+    compressed = gzip.compress(b"data: hello\n\n")
+
+    async def chunks() -> AsyncIterator[bytes]:
+        yield compressed
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200,
+            content=chunks(),
+            headers={"Content-Type": "text/event-stream", "Content-Encoding": "gzip"},
+        )
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        async with client.sse("http://testserver/sse") as source:
+            events = [event async for event in source]
+
+    assert events == [httpx2.ServerSentEvent(data="hello")]

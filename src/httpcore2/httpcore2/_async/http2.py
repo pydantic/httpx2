@@ -4,7 +4,7 @@ import enum
 import logging
 import time
 import types
-from collections.abc import AsyncGenerator, AsyncIterable
+from collections.abc import AsyncIterable, AsyncIterator
 from typing import Self
 
 import h2.config
@@ -294,22 +294,6 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
 
         return (status_code, headers)
 
-    async def _receive_response_body(self, request: Request, stream_id: int) -> AsyncGenerator[bytes]:
-        """
-        Iterator that returns the bytes of the response body for a given stream ID.
-        """
-        while True:
-            event = await self._receive_stream_event(request, stream_id)
-            if isinstance(event, h2.events.DataReceived):
-                assert event.flow_controlled_length is not None
-                assert event.data is not None
-                amount = event.flow_controlled_length
-                self._h2_state.acknowledge_received_data(amount, stream_id)
-                await self._write_outgoing_data(request)
-                yield event.data
-            elif isinstance(event, h2.events.StreamEnded):
-                break
-
     async def _receive_stream_event(
         self, request: Request, stream_id: int
     ) -> h2.events.ResponseReceived | h2.events.DataReceived | h2.events.StreamEnded:
@@ -558,31 +542,63 @@ class HTTP2ConnectionByteStream:
         self._connection = connection
         self._request = request
         self._stream_id = stream_id
+        self._trace: Trace | None = None
+        self._exhausted = False
         self._closed = False
 
-    async def __aiter__(self) -> AsyncGenerator[bytes]:
-        kwargs = {"request": self._request, "stream_id": self._stream_id}
+    def __aiter__(self) -> AsyncIterator[bytes]:
+        return self
+
+    async def __anext__(self) -> bytes:
+        if self._exhausted or self._closed:
+            raise StopAsyncIteration
         try:
-            async with Trace("receive_response_body", logger, self._request, kwargs):
-                async with safe_async_iterate(
-                    self._connection._receive_response_body(request=self._request, stream_id=self._stream_id)
-                ) as iterator:
-                    async for chunk in iterator:
-                        yield chunk
+            if self._trace is None:
+                kwargs = {"request": self._request, "stream_id": self._stream_id}
+                trace = Trace("receive_response_body", logger, self._request, kwargs)
+                await trace.__aenter__()
+                self._trace = trace
+            while True:
+                event = await self._connection._receive_stream_event(self._request, self._stream_id)
+                if isinstance(event, h2.events.DataReceived):
+                    assert event.flow_controlled_length is not None
+                    assert event.data is not None
+                    amount = event.flow_controlled_length
+                    self._connection._h2_state.acknowledge_received_data(amount, self._stream_id)
+                    await self._connection._write_outgoing_data(self._request)
+                    return event.data
+                elif isinstance(event, h2.events.StreamEnded):
+                    self._exhausted = True
+                    trace = self._trace
+                    self._trace = None
+                    await trace.__aexit__()
+                    break
         except BaseException as exc:
-            # If we get an exception while streaming the response,
-            # we want to close the response (and possibly the connection)
-            # before raising that exception.
-            with AsyncShieldCancellation():
+            self._exhausted = True
+            try:
+                if self._trace is not None:
+                    trace = self._trace
+                    self._trace = None
+                    await trace.__aexit__(type(exc), exc, exc.__traceback__)
+            finally:
                 await self.aclose()
-            raise exc
+            raise
+        raise StopAsyncIteration
 
     async def aclose(self) -> None:
-        if not self._closed:
-            self._closed = True
-            kwargs = {"stream_id": self._stream_id}
-            async with Trace("response_closed", logger, self._request, kwargs):
-                await self._connection._response_closed(stream_id=self._stream_id)
+        try:
+            if self._trace is not None:
+                trace = self._trace
+                self._trace = None
+                exc = GeneratorExit()
+                await trace.__aexit__(GeneratorExit, exc, None)
+        finally:
+            if not self._closed:
+                self._closed = True
+                kwargs = {"stream_id": self._stream_id}
+                with AsyncShieldCancellation():
+                    async with Trace("response_closed", logger, self._request, kwargs):
+                        await self._connection._response_closed(stream_id=self._stream_id)
 
 
 AsyncHTTP2Connection.__module__ = "httpcore2"
