@@ -561,10 +561,7 @@ class HTTP2ConnectionByteStream:
             while True:
                 event = self._connection._receive_stream_event(self._request, self._stream_id)
                 if isinstance(event, h2.events.DataReceived):
-                    assert event.flow_controlled_length is not None
-                    assert event.data is not None
-                    amount = event.flow_controlled_length
-                    self._connection._h2_state.acknowledge_received_data(amount, self._stream_id)
+                    self._connection._h2_state.acknowledge_received_data(event.flow_controlled_length, self._stream_id)
                     self._connection._write_outgoing_data(self._request)
                     return event.data
                 elif isinstance(event, h2.events.StreamEnded):
