@@ -19,6 +19,13 @@ PKCS#12 / PEM client-certificate (mTLS) sessions, with OS cert-store loading, id
 Provides a [pytest](https://docs.pytest.org/en/latest/) fixture to mock HTTPX2 within test cases.
 This package is a fork of [pytest-httpx](https://github.com/Colin-b/pytest_httpx) for HTTPX2.
 
+### httpx2-respx
+
+[GitHub](https://github.com/Mergifyio/httpx2-respx) - [Documentation](https://mergifyio.github.io/httpx2-respx/)
+
+Mock HTTPX2 with request patterns and response side effects.
+This package is a fork of [RESPX](https://github.com/lundberg/respx) for HTTPX2.
+
 ### interlock-cb
 
 [GitHub](https://github.com/bagowix/interlock) - [Documentation](https://bagowix.github.io/interlock/integrations/httpx2/)
