@@ -274,7 +274,8 @@ else:
 client = httpx2.Client(transport=transport)
 ```
 
-For more advanced mocking, see [httpx2-pytest](../third_party_packages.md#httpx2-pytest)
+For more advanced mocking, see [httpx2-pytest](../third_party_packages.md#httpx2-pytest),
+[httpx2-respx](../third_party_packages.md#httpx2-respx)
 or [pytest-HTTPX2](../third_party_packages.md#pytest-httpx2).
 
 ## Mounting transports
