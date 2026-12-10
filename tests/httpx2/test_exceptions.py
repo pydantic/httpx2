@@ -7,6 +7,7 @@ import threading
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
+import anyio
 import pytest
 import trustme
 
@@ -164,3 +165,86 @@ async def test_async_client_maps_mid_stream_ssl_error(
     async with httpx2.AsyncClient(verify=client_context) as client:
         with pytest.raises(httpx2.ReadError):
             await client.get(f"https://localhost:{corrupted_tls_record_server}/")
+
+
+# More than the socket buffers hold, so that the write blocks until the server reads.
+WRITE_SIZE = 16_000_000
+
+
+@pytest.fixture
+def post_handshake_auth_tls_server(cert_authority: trustme.CA) -> Iterator[tuple[int, threading.Event]]:
+    server_context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    cert_authority.issue_cert("localhost").configure_cert(server_context)
+    server_context.verify_mode = ssl.CERT_OPTIONAL
+    start_reading = threading.Event()
+
+    def serve() -> None:
+        raw, _ = listener.accept()
+        with contextlib.suppress(OSError), server_context.wrap_socket(raw, server_side=True) as conn:
+            # The client has to answer the `CertificateRequest` from inside its next read.
+            conn.verify_client_post_handshake()
+            conn.sendall(b"ping")
+            start_reading.wait()
+            unread = WRITE_SIZE
+            while unread and (chunk := conn.recv(65536)):
+                unread -= len(chunk)
+            conn.sendall(b"pong")
+
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        thread = threading.Thread(target=serve)
+        thread.start()
+        yield listener.getsockname()[1], start_reading
+        start_reading.set()
+        thread.join()
+
+
+@pytest.mark.anyio
+async def test_anyio_tls_read_sends_while_write_is_blocked(
+    cert_authority: trustme.CA, post_handshake_auth_tls_server: tuple[int, threading.Event]
+) -> None:
+    port, start_reading = post_handshake_auth_tls_server
+    client_context = ssl.create_default_context()
+    cert_authority.configure_trust(client_context)
+    client_context.post_handshake_auth = True
+    received: list[bytes] = []
+
+    async def read() -> None:
+        received.append(await stream.read(65536))
+
+    stream = await httpcore2.AnyIOBackend().connect_tcp("127.0.0.1", port)
+    stream = await stream.start_tls(client_context, server_hostname="localhost")
+    try:
+        async with anyio.create_task_group() as task_group:
+            task_group.start_soon(stream.write, b"x" * WRITE_SIZE)
+            await anyio.wait_all_tasks_blocked()
+            # The read has to send the TLS answer to the server while the write is still in progress.
+            task_group.start_soon(read)
+            await anyio.wait_all_tasks_blocked()
+            start_reading.set()
+        assert received == [b"ping"]
+        assert await stream.read(65536) == b"pong"
+    finally:
+        await stream.aclose()
+
+
+@pytest.mark.anyio
+async def test_anyio_maps_busy_resource_error() -> None:
+    # Over TLS a read can collide with a write that has to read, such as during a TLS 1.2 renegotiation.
+    # Two reads and two writes on a plain stream collide in the same way.
+    # The listener never accepts, so the first read and the first write stay blocked.
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        stream = await httpcore2.AnyIOBackend().connect_tcp("127.0.0.1", listener.getsockname()[1])
+        try:
+            async with anyio.create_task_group() as task_group:
+                task_group.start_soon(stream.read, 65536)
+                task_group.start_soon(stream.write, b"x" * WRITE_SIZE)
+                await anyio.wait_all_tasks_blocked()
+                with pytest.raises(httpcore2.ReadError) as read_exc_info:
+                    await stream.read(65536)
+                assert isinstance(read_exc_info.value.__cause__, anyio.BusyResourceError)
+                with pytest.raises(httpcore2.WriteError) as write_exc_info:
+                    await stream.write(b"x")
+                assert isinstance(write_exc_info.value.__cause__, anyio.BusyResourceError)
+                task_group.cancel_scope.cancel()
+        finally:
+            await stream.aclose()
