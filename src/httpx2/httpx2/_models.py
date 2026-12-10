@@ -21,6 +21,7 @@ from collections.abc import (
     ValuesView,
 )
 from http.cookiejar import Cookie, CookieJar
+from types import TracebackType
 from typing import Any, Self, TypeVar, overload
 
 from ._content import ByteStream, UnattachedStream, encode_request, encode_response
@@ -37,7 +38,6 @@ from ._decoders import (
 )
 from ._exceptions import (
     CookieConflict,
-    DecodingError,
     HTTPStatusError,
     RequestNotRead,
     ResponseNotRead,
@@ -1002,40 +1002,20 @@ class Response:
                 yield self._content[i : i + chunk_size]
             return
 
-        decoder = self._get_content_decoder()
-        if self.is_stream_consumed:
-            raise StreamConsumed()
-        if self.is_closed:
-            raise StreamClosed()
-        if not isinstance(self.stream, AsyncByteStream):
-            raise RuntimeError("Attempted to call an async iterator on a sync stream.")
-
-        self.is_stream_consumed = True
-        self._num_bytes_downloaded = 0
         chunker = ByteChunker(chunk_size=chunk_size)
-
-        # Reads the stream itself: closing a nested `aiter_raw()` races with asyncio finalizing it.
-        stream = self.stream.__aiter__()
-        try:
-            with request_context(request=self._request):
-                async for raw_stream_bytes in stream:
-                    if not raw_stream_bytes:
-                        continue  # an empty first chunk would defeat `DeflateDecoder`'s raw-deflate fallback
-                    self._num_bytes_downloaded += len(raw_stream_bytes)
-                    for decoded in decoder.decode(raw_stream_bytes):
+        with request_context(request=self._request):
+            async with _AsyncStreamContext(self) as ctx:
+                async for raw_stream_bytes in ctx.stream:
+                    for decoded in ctx.decode(raw_stream_bytes):
                         for chunk in chunker.decode(decoded):
                             yield chunk
-                for decoded in decoder.flush():
+                for decoded in ctx.flush():
                     for chunk in chunker.decode(decoded):
                         yield chunk  # pragma: no cover
-                for chunk in chunker.flush():
-                    yield chunk
-        finally:
-            if isinstance(stream, AsyncGenerator):
-                await stream.aclose()
-            await self.aclose()
+            for chunk in chunker.flush():
+                yield chunk
 
-    async def aiter_text(self, chunk_size: int | None = None) -> AsyncIterator[str]:
+    async def aiter_text(self, chunk_size: int | None = None) -> AsyncGenerator[str, None]:
         """
         A str-iterator over the decoded response content
         that handles both gzip, deflate, etc but also detects the content's
@@ -1044,33 +1024,39 @@ class Response:
         decoder = TextDecoder(encoding=self.encoding or "utf-8")
         chunker = TextChunker(chunk_size=chunk_size)
         with request_context(request=self._request):
-            async for byte_content in self.aiter_bytes():
-                text_content = decoder.decode(byte_content)
-                for chunk in chunker.decode(text_content):
-                    yield chunk
+            async with _AsyncStreamContext(self) as ctx:
+                async for raw_stream_bytes in ctx.stream:
+                    for byte_content in ctx.decode(raw_stream_bytes):
+                        text_content = decoder.decode(byte_content)
+                        for chunk in chunker.decode(text_content):
+                            yield chunk
+                for byte_content in ctx.flush():
+                    text_content = decoder.decode(byte_content)
+                    for chunk in chunker.decode(text_content):
+                        yield chunk  # pragma: no cover  # zlib/gzip flush returns empty bytes
             text_content = decoder.flush()
             for chunk in chunker.decode(text_content):
                 yield chunk  # pragma: no cover
             for chunk in chunker.flush():
                 yield chunk
 
-    async def aiter_lines(self, max_line_length: int | None = DEFAULT_MAX_LINE_LENGTH) -> AsyncIterator[str]:
+    async def aiter_lines(self, max_line_length: int | None = DEFAULT_MAX_LINE_LENGTH) -> AsyncGenerator[str, None]:
         text_decoder = TextDecoder(encoding=self.encoding or "utf-8")
         line_decoder = LineDecoder(max_line_length)
-        byte_stream = self.aiter_bytes()
         with request_context(request=self._request):
-            try:
-                async for byte_content in byte_stream:
+            async with _AsyncStreamContext(self) as ctx:
+                async for raw_stream_bytes in ctx.stream:
+                    for byte_content in ctx.decode(raw_stream_bytes):
+                        text = text_decoder.decode(byte_content)
+                        for line in line_decoder.decode(text):
+                            yield line
+                for byte_content in ctx.flush():
                     text = text_decoder.decode(byte_content)
                     for line in line_decoder.decode(text):
-                        yield line
-                text = text_decoder.flush()
-                for line in line_decoder.decode(text):
-                    yield line  # pragma: no cover
-            except DecodingError:
-                if isinstance(byte_stream, AsyncGenerator):
-                    await byte_stream.aclose()
-                raise
+                        yield line  # pragma: no cover  # zlib/gzip flush returns empty bytes
+            text = text_decoder.flush()
+            for line in line_decoder.decode(text):
+                yield line  # pragma: no cover
             for line in line_decoder.flush():
                 yield line
 
@@ -1089,9 +1075,10 @@ class Response:
         self._num_bytes_downloaded = 0
         chunker = ByteChunker(chunk_size=chunk_size)
 
-        stream = self.stream.__aiter__()
+        stream: AsyncIterator[bytes] | None = None
         try:
             with request_context(request=self._request):
+                stream = self.stream.__aiter__()
                 async for raw_stream_bytes in stream:
                     self._num_bytes_downloaded += len(raw_stream_bytes)
                     for chunk in chunker.decode(raw_stream_bytes):
@@ -1100,9 +1087,11 @@ class Response:
             for chunk in chunker.flush():
                 yield chunk
         finally:
-            if isinstance(stream, AsyncGenerator):
-                await stream.aclose()
-            await self.aclose()
+            try:
+                if isinstance(stream, AsyncGenerator):
+                    await stream.aclose()
+            finally:
+                await self.aclose()
 
     async def aclose(self) -> None:
         """
@@ -1332,3 +1321,73 @@ class Cookies(MutableMapping[str, str]):
                 # https://docs.python.org/3/library/email.compat32-message.html#email.message.Message.__setitem__
                 info[key] = value
             return info
+
+
+class _SingleChunkAsyncIterator(AsyncIterator[bytes]):
+    def __init__(self, content: bytes) -> None:
+        self._content: bytes | None = content if content else None
+
+    async def __anext__(self) -> bytes:
+        content = self._content
+        if content is None:
+            raise StopAsyncIteration
+        self._content = None
+        return content
+
+
+class _AsyncStreamContext:
+    def __init__(self, response: Response) -> None:
+        self._response = response
+        self.stream: AsyncIterator[bytes] = _SingleChunkAsyncIterator(b"")
+        self.decoder: ContentDecoder = IdentityDecoder()
+        self._owns_stream = False
+
+    def decode(self, raw_stream_bytes: bytes) -> Iterable[bytes]:
+        if not raw_stream_bytes:
+            return ()  # an empty first chunk would defeat `DeflateDecoder`'s raw-deflate fallback
+        if self._owns_stream:
+            self._response._num_bytes_downloaded += len(raw_stream_bytes)
+        return self.decoder.decode(raw_stream_bytes)
+
+    def flush(self) -> Iterator[bytes]:
+        return self.decoder.flush()
+
+    async def __aenter__(self) -> Self:
+        response = self._response
+        if hasattr(response, "_content"):
+            self.stream = _SingleChunkAsyncIterator(response._content)
+            return self
+
+        self.decoder = response._get_content_decoder()
+        if response.is_stream_consumed:
+            raise StreamConsumed()
+        if response.is_closed:
+            raise StreamClosed()
+        if not isinstance(response.stream, AsyncByteStream):
+            raise RuntimeError("Attempted to call an async iterator on a sync stream.")
+
+        response.is_stream_consumed = True
+        response._num_bytes_downloaded = 0
+        try:
+            self.stream = response.stream.__aiter__()
+        except BaseException:
+            await response.aclose()
+            raise
+        self._owns_stream = True
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None = None,
+        exc_value: BaseException | None = None,
+        traceback: TracebackType | None = None,
+    ) -> None:
+        if self._owns_stream:
+            stream = self.stream
+            self.stream = _SingleChunkAsyncIterator(b"")
+            self._owns_stream = False
+            try:
+                if isinstance(stream, AsyncGenerator):
+                    await stream.aclose()
+            finally:
+                await self._response.aclose()

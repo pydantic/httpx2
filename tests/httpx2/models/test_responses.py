@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+import gzip
 import json
 import pickle
 from collections.abc import AsyncIterator, Iterator
@@ -1143,3 +1144,55 @@ def test_response_decode_text_using_explicit_encoding() -> None:
     assert response.reason_phrase == "OK"
     assert response.encoding == "cp1252"
     assert response.text == text
+
+
+@pytest.mark.anyio
+async def test_aiter_text_and_lines_with_gzip_stream() -> None:
+    compressed = gzip.compress(b"Hello\nworld!")
+
+    async def body() -> AsyncIterator[bytes]:
+        yield compressed
+
+    text_response = httpx2.Response(200, headers={"Content-Encoding": "gzip"}, content=body())
+    assert [chunk async for chunk in text_response.aiter_text()] == ["Hello\nworld!"]
+
+    lines_response = httpx2.Response(200, headers={"Content-Encoding": "gzip"}, content=body())
+    assert [line async for line in lines_response.aiter_lines()] == ["Hello", "world!"]
+
+
+@pytest.mark.anyio
+async def test_aiter_closes_response_when_stream_aiter_raises() -> None:
+    class FailingIterStream(httpx2.AsyncByteStream):
+        def __init__(self) -> None:
+            self.closed = False
+
+        def __aiter__(self) -> AsyncIterator[bytes]:
+            raise RuntimeError("aiter failed")
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    raw_stream = FailingIterStream()
+    raw_response = httpx2.Response(200, stream=raw_stream)
+    with pytest.raises(RuntimeError, match="aiter failed"):
+        await anext(raw_response.aiter_raw())
+    assert raw_stream.closed
+    assert raw_response.is_closed
+
+    bytes_stream = FailingIterStream()
+    bytes_response = httpx2.Response(200, stream=bytes_stream)
+    with pytest.raises(RuntimeError, match="aiter failed"):
+        await anext(bytes_response.aiter_bytes())
+    assert bytes_stream.closed
+    assert bytes_response.is_closed
+
+
+@pytest.mark.anyio
+async def test_aiter_lines_closes_response_before_yielding_final_line() -> None:
+    async def body() -> AsyncIterator[bytes]:
+        yield b"final line without newline"
+
+    response = httpx2.Response(200, content=body())
+    seen = [(line, response.is_closed) async for line in response.aiter_lines()]
+
+    assert seen == [("final line without newline", True)]

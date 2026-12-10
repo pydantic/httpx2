@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import contextlib
+import gc
+import gzip
 from collections.abc import AsyncIterator, Iterator
 
+import anyio
 import pytest
 
 import httpx2
@@ -515,3 +519,63 @@ def test_many_chunks_without_line_separator() -> None:
             (event,) = list(source)
 
     assert event.data == b"".join(parts).decode()
+
+
+@pytest.mark.anyio
+async def test_sse_early_exit() -> None:
+    class TwoEventStream(httpx2.AsyncByteStream):
+        def __init__(self) -> None:
+            self._chunks = iter([b"data: first\n\n", b"data: second\n\n"])
+
+        def __aiter__(self) -> AsyncIterator[bytes]:
+            return self
+
+        async def __anext__(self) -> bytes:
+            return next(self._chunks)
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, stream=TwoEventStream(), headers={"Content-Type": "text/event-stream"})
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        async with client.sse("http://testserver/sse") as source:
+            async with contextlib.aclosing(aiter(source)) as events:
+                assert await anext(events) == httpx2.ServerSentEvent(data="first")
+    gc.collect()
+    await anyio.lowlevel.checkpoint()
+
+
+@pytest.mark.anyio
+async def test_sse_async_with_gzip_stream() -> None:
+    compressed = gzip.compress(b"data: hello\n\n")
+
+    async def chunks() -> AsyncIterator[bytes]:
+        yield compressed
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200,
+            content=chunks(),
+            headers={"Content-Type": "text/event-stream", "Content-Encoding": "gzip"},
+        )
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        async with client.sse("http://testserver/sse") as source:
+            events = [event async for event in source]
+
+    assert events == [httpx2.ServerSentEvent(data="hello")]
+
+
+@pytest.mark.anyio
+async def test_sse_async_closes_response_before_yielding_eof_event() -> None:
+    async def chunks() -> AsyncIterator[bytes]:
+        yield b"data: eof-event\n"
+        yield b"\r"
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, content=chunks(), headers={"Content-Type": "text/event-stream"})
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        async with client.sse("http://testserver/sse") as source:
+            seen = [(event.data, source.response.is_closed) async for event in source]
+
+    assert seen == [("eof-event", True)]

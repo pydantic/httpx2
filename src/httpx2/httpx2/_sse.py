@@ -29,12 +29,13 @@ SOFTWARE.
 from __future__ import annotations
 
 import json as jsonlib
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, Iterator
 from dataclasses import dataclass
 
 from ._config import DEFAULT_MAX_EVENT_SIZE_BYTES
+from ._decoders import TextDecoder
 from ._exceptions import TransportError, request_context
-from ._models import Response
+from ._models import Response, _AsyncStreamContext
 
 __all__ = ["EventSource", "SSEError", "ServerSentEvent"]
 
@@ -215,12 +216,23 @@ class EventSource:
                 yield from parser.decode(chunk)
             yield from parser.flush()
 
-    async def __aiter__(self) -> AsyncIterator[ServerSentEvent]:
+    async def __aiter__(self) -> AsyncGenerator[ServerSentEvent, None]:
         with request_context(request=self._response.request):
             self._check_content_type()
+            text_decoder = TextDecoder(encoding=self._response.encoding or "utf-8")
             parser = _SSEParser(self._max_event_size)
-            async for chunk in self._response.aiter_text():
-                for sse in parser.decode(chunk):
-                    yield sse
+            async with _AsyncStreamContext(self._response) as ctx:
+                async for raw_stream_bytes in ctx.stream:
+                    for byte_content in ctx.decode(raw_stream_bytes):
+                        text = text_decoder.decode(byte_content)
+                        for sse in parser.decode(text):
+                            yield sse
+                for byte_content in ctx.flush():
+                    text = text_decoder.decode(byte_content)
+                    for sse in parser.decode(text):
+                        yield sse  # pragma: no cover  # zlib/gzip flush returns empty bytes
+            text = text_decoder.flush()
+            for sse in parser.decode(text):
+                yield sse  # pragma: no cover
             for sse in parser.flush():
                 yield sse
