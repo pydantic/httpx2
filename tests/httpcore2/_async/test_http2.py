@@ -1,3 +1,6 @@
+import gc
+from collections.abc import AsyncIterable
+
 import h2.settings
 import hpack
 import hyperframe.frame
@@ -578,3 +581,53 @@ async def test_http2_remote_max_streams_decrease_below_in_flight(limits: list[in
         assert response_c.status == 200
         assert response_c.content == b"response c"
         assert conn.is_idle()
+
+
+@pytest.mark.anyio
+async def test_http2_stream_early_exit() -> None:
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    stream = httpcore2.AsyncMockStream(
+        [
+            hyperframe.frame.SettingsFrame().serialize(),
+            hyperframe.frame.HeadersFrame(
+                stream_id=1,
+                data=hpack.Encoder().encode([(b":status", b"200")]),
+                flags=["END_HEADERS"],
+            ).serialize(),
+            hyperframe.frame.DataFrame(stream_id=1, data=b"Hello, ").serialize(),
+            hyperframe.frame.DataFrame(stream_id=1, data=b"world!", flags=["END_STREAM"]).serialize(),
+        ]
+    )
+    async with httpcore2.AsyncHTTP2Connection(origin=origin, stream=stream) as conn:
+        async with conn.stream("GET", "https://example.com/") as response:
+            assert isinstance(response.stream, AsyncIterable)
+            iterator = response.stream.__aiter__()
+            assert await iterator.__anext__() == b"Hello, "
+
+        with pytest.raises(StopAsyncIteration):
+            await iterator.__anext__()
+    gc.collect()
+
+
+@pytest.mark.anyio
+async def test_http2_trace_raising_stop_iteration_surfaces_runtime_error() -> None:
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    stream = httpcore2.AsyncMockStream(
+        [
+            hyperframe.frame.SettingsFrame().serialize(),
+            hyperframe.frame.HeadersFrame(
+                stream_id=1,
+                data=hpack.Encoder().encode([(b":status", b"200")]),
+                flags=["END_HEADERS"],
+            ).serialize(),
+            hyperframe.frame.DataFrame(stream_id=1, data=b"Hello", flags=["END_STREAM"]).serialize(),
+        ]
+    )
+
+    async def trace(name: str, kwargs: dict[str, object]) -> None:
+        if name == "http2.receive_response_body.started":
+            raise StopAsyncIteration
+
+    async with httpcore2.AsyncHTTP2Connection(origin=origin, stream=stream) as conn:
+        with pytest.raises(RuntimeError, match="Stop"):
+            await conn.request("GET", "https://example.com/", extensions={"trace": trace})

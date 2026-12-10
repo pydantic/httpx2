@@ -409,7 +409,12 @@ class Response:
         if self._stream_consumed:
             raise RuntimeError("Attempted to call 'for ... in response.iter_stream()' more than once.")
         self._stream_consumed = True
-        yield from self.stream
+        try:
+            for chunk in self.stream:  # noqa: UP028  # avoid double-closing stream on GeneratorExit
+                yield chunk
+        except BaseException:
+            self.close()
+            raise
 
     def close(self) -> None:
         if not isinstance(self.stream, Iterable):  # pragma: no cover
@@ -444,9 +449,13 @@ class Response:
         if self._stream_consumed:
             raise RuntimeError("Attempted to call 'async for ... in response.aiter_stream()' more than once.")
         self._stream_consumed = True
-        async with safe_async_iterate(self.stream) as iterator:
-            async for chunk in iterator:
-                yield chunk
+        try:
+            async with safe_async_iterate(self.stream) as iterator:
+                async for chunk in iterator:
+                    yield chunk
+        except BaseException:
+            await self.aclose()
+            raise
 
     async def aclose(self) -> None:
         if not isinstance(self.stream, AsyncIterable):  # pragma: no cover

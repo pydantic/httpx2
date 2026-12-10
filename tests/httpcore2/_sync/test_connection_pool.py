@@ -932,3 +932,33 @@ def test_connection_pool_multiplexes_idle_http2_connection_within_a_pass() -> No
                 nursery.start_soon(fetch, pool)
 
     assert QueueObservingPool.max_queued_after_pass == 0
+
+
+
+def test_pool_releases_slot_when_trace_hook_raises_on_early_close() -> None:
+    network_backend = httpcore2.MockBackend(
+        [
+            b"HTTP/1.1 200 OK\r\n",
+            b"Content-Type: text/plain\r\n",
+            b"Transfer-Encoding: chunked\r\n",
+            b"\r\n",
+            b"6\r\nHello\n\r\n",
+            b"6\r\nworld!\r\n",
+            b"0\r\n\r\n",
+        ]
+    )
+
+    def trace(name: str, kwargs: dict[str, Any]) -> None:
+        if name == "http11.receive_response_body.failed":
+            raise RuntimeError("trace failed")
+
+    with httpcore2.ConnectionPool(network_backend=network_backend, max_connections=1) as pool:
+        with pytest.raises(RuntimeError, match="trace failed"):
+            with pool.stream("GET", "https://example.com/", extensions={"trace": trace}) as response:
+                assert isinstance(response.stream, Iterable)
+                for chunk in response.stream:
+                    assert chunk == b"Hello\n"
+                    break
+
+        response = pool.request("GET", "https://example.com/")
+        assert response.status == 200

@@ -1,3 +1,6 @@
+import gc
+from collections.abc import Iterable
+
 import h2.settings
 import hpack
 import hyperframe.frame
@@ -578,3 +581,53 @@ def test_http2_remote_max_streams_decrease_below_in_flight(limits: list[int]) ->
         assert response_c.status == 200
         assert response_c.content == b"response c"
         assert conn.is_idle()
+
+
+
+def test_http2_stream_early_exit() -> None:
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    stream = httpcore2.MockStream(
+        [
+            hyperframe.frame.SettingsFrame().serialize(),
+            hyperframe.frame.HeadersFrame(
+                stream_id=1,
+                data=hpack.Encoder().encode([(b":status", b"200")]),
+                flags=["END_HEADERS"],
+            ).serialize(),
+            hyperframe.frame.DataFrame(stream_id=1, data=b"Hello, ").serialize(),
+            hyperframe.frame.DataFrame(stream_id=1, data=b"world!", flags=["END_STREAM"]).serialize(),
+        ]
+    )
+    with httpcore2.HTTP2Connection(origin=origin, stream=stream) as conn:
+        with conn.stream("GET", "https://example.com/") as response:
+            assert isinstance(response.stream, Iterable)
+            iterator = response.stream.__iter__()
+            assert iterator.__next__() == b"Hello, "
+
+        with pytest.raises(StopIteration):
+            iterator.__next__()
+    gc.collect()
+
+
+
+def test_http2_trace_raising_stop_iteration_surfaces_runtime_error() -> None:
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    stream = httpcore2.MockStream(
+        [
+            hyperframe.frame.SettingsFrame().serialize(),
+            hyperframe.frame.HeadersFrame(
+                stream_id=1,
+                data=hpack.Encoder().encode([(b":status", b"200")]),
+                flags=["END_HEADERS"],
+            ).serialize(),
+            hyperframe.frame.DataFrame(stream_id=1, data=b"Hello", flags=["END_STREAM"]).serialize(),
+        ]
+    )
+
+    def trace(name: str, kwargs: dict[str, object]) -> None:
+        if name == "http2.receive_response_body.started":
+            raise StopIteration
+
+    with httpcore2.HTTP2Connection(origin=origin, stream=stream) as conn:
+        with pytest.raises(RuntimeError, match="Stop"):
+            conn.request("GET", "https://example.com/", extensions={"trace": trace})

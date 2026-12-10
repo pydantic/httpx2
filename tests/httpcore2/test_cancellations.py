@@ -1,3 +1,5 @@
+import contextlib
+import gc
 from collections.abc import Iterable
 from typing import Any
 from unittest.mock import patch
@@ -428,3 +430,76 @@ async def test_h2_timeout_during_response() -> None:
 
         assert not conn.is_closed()
         assert conn.is_idle()
+
+
+@pytest.mark.anyio
+async def test_http11_cancel_during_stream_body_closes_connection() -> None:
+    closed = False
+    trace_cancelled = False
+
+    class TrackedSlowReadStream(SlowReadStream):
+        async def aclose(self) -> None:
+            nonlocal closed
+            await anyio.sleep(0)
+            closed = True
+
+    async def trace(name: str, kwargs: dict[str, Any]) -> None:
+        nonlocal trace_cancelled
+        if name == "http11.receive_response_body.failed":
+            try:
+                await anyio.sleep(0)
+            except anyio.get_cancelled_exc_class():
+                trace_cancelled = True
+                raise
+
+    origin = httpcore2.Origin(b"http", b"example.com", 80)
+    stream = TrackedSlowReadStream(
+        [
+            b"HTTP/1.1 200 OK\r\n",
+            b"Content-Type: text/plain\r\n",
+            b"Transfer-Encoding: chunked\r\n",
+            b"\r\n",
+            b"6\r\nHello\n\r\n",
+        ]
+    )
+    async with httpcore2.AsyncHTTP11Connection(origin, stream) as conn:
+        with anyio.CancelScope() as scope:
+            async with conn.stream("GET", "http://example.com", extensions={"trace": trace}) as response:
+                async with contextlib.aclosing(response.aiter_stream()) as chunks:
+                    async for chunk in chunks:
+                        assert chunk == b"Hello\n"
+                        scope.cancel()
+                        await anyio.sleep(0)
+
+        assert trace_cancelled
+        assert conn.is_closed()
+        assert closed
+
+
+@pytest.mark.anyio
+async def test_h2_cancel_during_stream_body() -> None:
+    origin = httpcore2.Origin(b"http", b"example.com", 80)
+    stream = SlowReadStream(
+        [
+            hyperframe.frame.SettingsFrame().serialize(),
+            hyperframe.frame.HeadersFrame(
+                stream_id=1,
+                data=hpack.Encoder().encode([(b":status", b"200")]),
+                flags=["END_HEADERS"],
+            ).serialize(),
+            hyperframe.frame.DataFrame(stream_id=1, data=b"Hello, ", flags=[]).serialize(),
+        ]
+    )
+    async with httpcore2.AsyncHTTP2Connection(origin, stream) as conn:
+        with anyio.CancelScope() as scope:
+            async with conn.stream("GET", "http://example.com") as response:
+                async with contextlib.aclosing(response.aiter_stream()) as chunks:
+                    async for chunk in chunks:
+                        assert chunk == b"Hello, "
+                        scope.cancel()
+                        await anyio.sleep(0)
+
+        assert not conn.is_closed()
+        assert conn.is_idle()
+    gc.collect()
+    await anyio.lowlevel.checkpoint()
