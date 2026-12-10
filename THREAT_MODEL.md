@@ -75,14 +75,15 @@ When used with default security settings, `httpx2` helps protect:
 * **Threats:** URL and response-header parsing differentials, transport/proxy routing bypasses, and credential or cookie
   exposure on redirects.
 * **Security goals:** URL parsing follows RFC 3986 without silently routing to an unintended host; transport and proxy
-  routing rules match hosts strictly; `Authorization` headers and auth credentials are stripped on cross-origin
-  redirects (preserving same-host HTTP-to-HTTPS upgrades); cookies follow cookie-jar domain, path, and `Secure` rules
-  rather than port-based origin isolation.
+  routing rules match hosts strictly; `Authorization` headers are stripped on cross-origin redirects (preserving
+  same-host HTTP:80-to-HTTPS:443 upgrades); cookies follow cookie-jar domain, path, and `Secure` rules rather than
+  port-based origin isolation.
 
 ### Protocol Framing and Parsing
 
 * **Threats:** Header injection, HTTP request smuggling, and multipart boundary or header injection.
-* **Security goals:** Request headers, framing, and multipart payloads are validated to prevent injection and smuggling.
+* **Security goals:** Request headers and framing are validated to prevent injection and smuggling; multipart field
+  parameters and part headers are escaped or validated.
 
 ### Resource Limits, Concurrency, and HTTP/2
 
