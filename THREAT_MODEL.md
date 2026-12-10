@@ -18,14 +18,14 @@ This threat model covers:
 
 This threat model does **not** cover:
 
-* Application-level SSRF filtering or validation of user-supplied URLs, headers, or multipart filenames and field names.
-* Insecure configurations chosen by the caller: disabling TLS verification (`verify=False`), sharing a mutable
-  `SSLContext` across clients with different client certificates, or relying on deprecated options.
+* Application-level SSRF filtering or validation of user-supplied URLs, headers, or multipart inputs.
+* Insecure configurations chosen by the caller, such as disabling TLS verification (`verify=False`), sharing a mutable
+  `SSLContext` across clients with different security requirements, or relying on deprecated options.
 * Sharing a live client or connection pool across `os.fork()`.
-* Unwrapped exceptions from malformed server or proxy responses (such as `ValueError` or raw `h2`, `socksio`, or
-  `anyio` errors) instead of `httpx2.HTTPError`, unless they also cause a deadlock, leak, or security bypass.
+* Unwrapped exceptions from malformed server or proxy responses instead of `httpx2.HTTPError`, unless they also cause a
+  deadlock, leak, or security bypass.
 * Bounded constant-factor memory or CPU overhead where configured limits and timeouts still apply.
-* Issues restricted to the optional `httpx2` command-line tool (such as syntax highlighting).
+* Issues restricted to the optional `httpx2` command-line tool.
 * Attacks requiring a compromised unconstrained root CA key or local system access.
 
 ## Assets
@@ -34,8 +34,7 @@ When used with default security settings, `httpx2` helps protect:
 
 * **Credentials and session state:** `Authorization` headers, `auth=` credentials, `.netrc` secrets, client
   certificates, and cookies.
-* **Transport confidentiality and integrity:** TLS encryption, certificate chain and hostname verification, and CA name
-  constraints.
+* **Transport confidentiality and integrity:** TLS encryption and certificate/hostname verification.
 * **Request and routing integrity:** Exact target host, scheme, port, and request framing intended by the caller.
 * **Client availability:** Process responsiveness, bounded resource usage under configured limits, and timeout
   enforcement against hostile peers.
@@ -48,14 +47,15 @@ When used with default security settings, `httpx2` helps protect:
   proxies, mounts, event hooks), and environment variables (`HTTP_PROXY`, `NO_PROXY`, `.netrc`, `SSL_CERT_FILE`) when
   `trust_env=True`.
 * **Untrusted:** Remote HTTP, HTTP/2, and WebSocket servers; HTTP and SOCKS proxies; redirect targets; response headers,
-  bodies, cookies, `Link` headers, and authentication challenges.
+  bodies, cookies, and authentication challenges.
 * **Network observers:** Passive or on-path attackers able to observe, drop, delay, or tamper with traffic.
 
 ## Security Assumptions
 
 * Applications keep TLS verification enabled and do not share a mutable `SSLContext` across clients with different
-  client certificates.
+  security requirements.
 * Applications validate untrusted URLs, headers, and multipart inputs before passing them to `httpx2`.
+* Applications stream or bound untrusted response bodies and enforce overall request deadlines when needed.
 * Applications set `trust_env=False` if environment variables are untrusted.
 * Applications do not share live clients across `os.fork()`.
 * Underlying TLS, DNS, and OS networking libraries (OpenSSL, `truststore`, `certifi`, `h2`, `h11`, `socksio`, `anyio`,
@@ -65,31 +65,32 @@ When used with default security settings, `httpx2` helps protect:
 
 ### TLS and Proxies
 
-* **Threats:** Certificate or hostname spoofing, CA name-constraint bypass, downgrade to plaintext over HTTP/SOCKS
+* **Threats:** Certificate or hostname spoofing, trust policy bypasses, or downgrade to plaintext over HTTP and SOCKS
   proxies (including `wss://`).
-* **Guarantees:** Default SSL contexts enforce certificate, hostname, and CA name-constraint checks for `https://` and
+* **Security goals:** Default SSL contexts enforce TLS certificate and hostname verification for `https://` and
   `wss://`, including through HTTP and SOCKS proxies.
 
 ### URLs, Routing, and Redirects
 
-* **Threats:** URL authority parsing differentials (RFC 3986 violations), `mounts`/`NO_PROXY` host-matching bypasses,
-  response `Link` header injection, and cross-origin credential or cookie leaks on redirects.
-* **Guarantees:** URL authority parsing rejects ambiguous forms that route to a different host than RFC 3986 specifies;
-  `mounts` and `NO_PROXY` match hosts strictly; `Response.links` does not let parameters overwrite the target URL;
-  `Authorization`, auth credentials, and cookies do not leak across origins (scheme, host, port).
+* **Threats:** URL and response-header parsing differentials, transport/proxy routing bypasses, and credential or cookie
+  exposure on redirects.
+* **Security goals:** URL parsing follows RFC 3986 without silently routing to an unintended host; transport and proxy
+  routing rules match hosts strictly; `Authorization` headers and auth credentials are stripped on cross-origin
+  redirects (preserving same-host HTTP-to-HTTPS upgrades); cookies follow cookie-jar domain, path, and `Secure` rules
+  rather than port-based origin isolation.
 
 ### Protocol Framing and Parsing
 
-* **Threats:** Header injection, HTTP request smuggling, conflicting `Content-Length`/`Transfer-Encoding`, multipart
-  header injection.
-* **Guarantees:** Request headers, framing, and multipart boundaries are validated to prevent injection and smuggling.
+* **Threats:** Header injection, HTTP request smuggling, and multipart boundary or header injection.
+* **Security goals:** Request headers, framing, and multipart payloads are validated to prevent injection and smuggling.
 
 ### Resource Limits, Concurrency, and HTTP/2
 
-* **Threats:** Unbounded memory amplification (decompression bombs, cookie jar growth), superlinear CPU exhaustion
-  (such as uncapped HPACK tables or quadratic buffering), and deadlocks or hangs past configured timeouts.
-* **Guarantees:** Remote peers cannot bypass configured limits to cause unbounded memory/CPU exhaustion or permanently
-  deadlock a client past its timeouts.
+* **Threats:** Unbounded memory amplification, superlinear CPU exhaustion, and deadlocks or hangs past configured
+  timeouts.
+* **Security goals:** Configured connection limits and per-read timeouts are enforced against hostile peers, preventing
+  disproportionate resource amplification or permanent deadlocks. Total response-body size and overall transfer duration
+  are not capped by default; callers must stream or bound untrusted bodies.
 
 ## Reporting Security Issues
 
