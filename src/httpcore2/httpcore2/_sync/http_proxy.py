@@ -20,6 +20,7 @@ from .._ssl import default_ssl_context
 from .._synchronization import Lock
 from .._trace import Trace
 from .._types import SOCKET_OPTION, HeadersAsMapping, HeadersAsSequence
+from .._utils import tls_server_hostname
 from .connection import HTTPConnection
 from .connection_pool import ConnectionPool
 from .http11 import HTTP11Connection
@@ -312,7 +313,7 @@ class TunnelHTTPConnection(ConnectionInterface):
                 alpn_protocols = (["h2", "http/1.1"] if self._http1 else ["h2"]) if self._http2 else ["http/1.1"]
                 ssl_context.set_alpn_protocols(alpn_protocols)
 
-                server_hostname = request.extensions.get("sni_hostname") or self._remote_origin.host.decode("ascii")
+                server_hostname = tls_server_hostname(request.extensions.get("sni_hostname"), self._remote_origin.host)
                 kwargs = {
                     "ssl_context": ssl_context,
                     "server_hostname": server_hostname,
