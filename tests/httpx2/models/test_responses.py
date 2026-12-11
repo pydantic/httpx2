@@ -3,8 +3,9 @@ from __future__ import annotations
 import datetime
 import json
 import pickle
-import typing
+from collections.abc import AsyncIterator, Iterator
 
+import anyio
 import chardet
 import pytest
 
@@ -12,17 +13,17 @@ import httpx2
 
 
 class StreamingBody:
-    def __iter__(self) -> typing.Iterator[bytes]:
+    def __iter__(self) -> Iterator[bytes]:
         yield b"Hello, "
         yield b"world!"
 
 
-def streaming_body() -> typing.Iterator[bytes]:
+def streaming_body() -> Iterator[bytes]:
     yield b"Hello, "
     yield b"world!"
 
 
-async def async_streaming_body() -> typing.AsyncIterator[bytes]:
+async def async_streaming_body() -> AsyncIterator[bytes]:
     yield b"Hello, "
     yield b"world!"
 
@@ -412,7 +413,7 @@ def test_iter_raw_with_chunksize() -> None:
 
 
 def test_iter_raw_doesnt_return_empty_chunks() -> None:
-    def streaming_body_with_empty_chunks() -> typing.Iterator[bytes]:
+    def streaming_body_with_empty_chunks() -> Iterator[bytes]:
         yield b"Hello, "
         yield b""
         yield b"world!"
@@ -503,6 +504,9 @@ async def test_aiter_raw_on_sync() -> None:
     with pytest.raises(RuntimeError):
         [part async for part in response.aiter_raw()]
 
+    with pytest.raises(RuntimeError):
+        [part async for part in response.aiter_bytes()]
+
 
 @pytest.mark.anyio
 async def test_aclose_on_sync() -> None:
@@ -555,7 +559,7 @@ def test_iter_bytes_with_empty_response() -> None:
 
 
 def test_iter_bytes_doesnt_return_empty_chunks() -> None:
-    def streaming_body_with_empty_chunks() -> typing.Iterator[bytes]:
+    def streaming_body_with_empty_chunks() -> Iterator[bytes]:
         yield b"Hello, "
         yield b""
         yield b"world!"
@@ -677,6 +681,52 @@ async def test_aiter_lines() -> None:
     assert content == ["Hello,", "world!"]
 
 
+def test_iter_lines_rejects_unterminated_line_over_limit() -> None:
+    response = httpx2.Response(200, content=iter([b"A" * 6] * 2))
+    with pytest.raises(httpx2.DecodingError, match="10 character limit"):
+        list(response.iter_lines(max_line_length=10))
+
+
+def test_iter_lines_rejects_complete_line_over_limit() -> None:
+    response = httpx2.Response(200, content=iter([b"ok\n", b"A" * 6, b"A" * 6 + b"\nok\n"]))
+    with pytest.raises(httpx2.DecodingError, match="10 character limit"):
+        list(response.iter_lines(max_line_length=10))
+
+
+def test_iter_lines_rejects_trailing_line_over_limit() -> None:
+    response = httpx2.Response(200, content=iter([b"ok\n" + b"A" * 11]))
+    with pytest.raises(httpx2.DecodingError, match="10 character limit"):
+        list(response.iter_lines(max_line_length=10))
+
+
+def test_iter_lines_allows_lines_within_limit() -> None:
+    response = httpx2.Response(200, content=iter([b"A" * 6, b"A" * 4 + b"\n", b"B" * 10]))
+    assert list(response.iter_lines(max_line_length=10)) == ["A" * 10, "B" * 10]
+
+
+def test_iter_lines_default_limit() -> None:
+    response = httpx2.Response(200, content=iter([b"A" * 1024 * 1024, b"A"]))
+    with pytest.raises(httpx2.DecodingError, match="1048576 character limit"):
+        list(response.iter_lines())
+
+
+def test_iter_lines_without_limit() -> None:
+    response = httpx2.Response(200, content=iter([b"A" * 1024 * 1024, b"A"]))
+    assert list(response.iter_lines(max_line_length=None)) == ["A" * (1024 * 1024 + 1)]
+
+
+@pytest.mark.anyio
+async def test_aiter_lines_rejects_line_over_limit() -> None:
+    async def content() -> AsyncIterator[bytes]:
+        yield b"A" * 6
+        yield b"A" * 6
+
+    response = httpx2.Response(200, content=content())
+    with pytest.raises(httpx2.DecodingError, match="10 character limit"):
+        [line async for line in response.aiter_lines(max_line_length=10)]
+    assert response.is_closed
+
+
 def test_sync_streaming_response() -> None:
     response = httpx2.Response(
         200,
@@ -738,6 +788,9 @@ async def test_cannot_aread_after_stream_consumed() -> None:
     with pytest.raises(httpx2.StreamConsumed):
         await response.aread()
 
+    with pytest.raises(httpx2.StreamConsumed):
+        await anext(response.aiter_raw())
+
 
 def test_cannot_read_after_response_closed() -> None:
     response = httpx2.Response(
@@ -760,6 +813,57 @@ async def test_cannot_aread_after_response_closed() -> None:
     await response.aclose()
     with pytest.raises(httpx2.StreamClosed):
         await response.aread()
+
+    with pytest.raises(httpx2.StreamClosed):
+        await anext(response.aiter_raw())
+
+
+@pytest.mark.anyio
+async def test_cancelled_aclose_can_be_retried() -> None:
+    scope = anyio.CancelScope()
+    attempts = 0
+    closes = 0
+
+    class StalledStream(httpx2.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield b"Hello"
+            scope.cancel()
+            await anyio.sleep_forever()
+
+        async def aclose(self) -> None:
+            nonlocal attempts, closes
+            attempts += 1
+            await anyio.lowlevel.checkpoint()
+            closes += 1
+
+    response = httpx2.Response(200, stream=StalledStream())
+    with scope:
+        async for _ in response.aiter_raw():
+            pass
+    assert not response.is_closed
+    assert (attempts, closes) == (1, 0)
+
+    await response.aclose()
+    assert response.is_closed
+    assert (attempts, closes) == (2, 1)
+
+
+@pytest.mark.anyio
+async def test_overlapping_aclose_closes_the_stream_once() -> None:
+    attempts = 0
+
+    class SlowCloseStream(httpx2.AsyncByteStream):
+        async def aclose(self) -> None:
+            nonlocal attempts
+            attempts += 1
+            await anyio.lowlevel.checkpoint()
+
+    response = httpx2.Response(200, stream=SlowCloseStream())
+    async with anyio.create_task_group() as task_group:
+        task_group.start_soon(response.aclose)
+        task_group.start_soon(response.aclose)
+    assert response.is_closed
+    assert attempts == 1
 
 
 @pytest.mark.anyio
@@ -941,7 +1045,7 @@ def test_cannot_access_unset_request() -> None:
 
 
 def test_generator_with_transfer_encoding_header() -> None:
-    def content() -> typing.Iterator[bytes]:
+    def content() -> Iterator[bytes]:
         yield b"test 123"  # pragma: no cover
 
     response = httpx2.Response(200, content=content())
@@ -949,7 +1053,7 @@ def test_generator_with_transfer_encoding_header() -> None:
 
 
 def test_generator_with_content_length_header() -> None:
-    def content() -> typing.Iterator[bytes]:
+    def content() -> Iterator[bytes]:
         yield b"test 123"  # pragma: no cover
 
     headers = {"Content-Length": "8"}

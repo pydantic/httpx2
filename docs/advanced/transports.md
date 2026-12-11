@@ -35,6 +35,11 @@ connecting via a Unix Domain Socket that is only available via this low-level AP
 {"ID": "...", "Containers": 4, "Images": 74, ...}
 ```
 
+These options also apply when the transport is configured with a `proxy`, in
+which case they affect how the connection to the proxy server is established.
+For SOCKS proxies only `retries` is supported; `uds`, `local_address` and
+`socket_options` are not available.
+
 ## WSGI Transport
 
 You can configure an `httpx2` client to call directly into a Python web application using the WSGI protocol.
@@ -269,7 +274,8 @@ else:
 client = httpx2.Client(transport=transport)
 ```
 
-For more advanced mocking, see [httpx2-pytest](../third_party_packages.md#httpx2-pytest)
+For more advanced mocking, see [httpx2-pytest](../third_party_packages.md#httpx2-pytest),
+[httpx2-respx](../third_party_packages.md#httpx2-respx)
 or [pytest-HTTPX2](../third_party_packages.md#pytest-httpx2).
 
 ## Mounting transports

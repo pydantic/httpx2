@@ -4,8 +4,8 @@ import enum
 import logging
 import time
 import types
-import typing
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterable
+from typing import Self
 
 import h2.config
 import h2.connection
@@ -101,8 +101,7 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
 
                 self._sent_connection_init = True
 
-                # Initially start with just 1 until the remote server provides
-                # its max_concurrent_streams value
+                # Start at 1 until the server's initial SETTINGS frame arrives.
                 self._max_streams = 1
 
                 # Revoked permits still held by active or queued requests.
@@ -152,7 +151,7 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
                     "stream_id": stream_id,
                 },
             )
-        except BaseException as exc:  # noqa: PIE786
+        except BaseException as exc:
             with AsyncShieldCancellation():
                 kwargs = {"stream_id": stream_id}
                 async with Trace("response_closed", logger, request, kwargs):
@@ -217,7 +216,9 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
         # In order to gracefully handle HTTP/1.1 and HTTP/2 we always require
         # HTTP/1.1 style headers, and map them appropriately if we end up on
         # an HTTP/2 connection.
-        authority = [v for k, v in request.headers if k.lower() == b"host"][0]
+        authority = next((v for k, v in request.headers if k.lower() == b"host"), None)
+        if authority is None:
+            raise LocalProtocolError("Missing mandatory Host: header")
 
         headers = [
             (b":method", request.method),
@@ -245,7 +246,7 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
         if not has_body_headers(request):
             return
 
-        assert isinstance(request.stream, typing.AsyncIterable)
+        assert isinstance(request.stream, AsyncIterable)
         async with safe_async_iterate(request.stream) as iterator:
             async for chunk in iterator:
                 await self._send_stream_data(request, stream_id, chunk)
@@ -365,23 +366,27 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
 
     async def _receive_remote_settings_change(self, event: h2.events.RemoteSettingsChanged) -> None:
         max_concurrent_streams = event.changed_settings.get(h2.settings.SettingCodes.MAX_CONCURRENT_STREAMS)
-        if max_concurrent_streams:
-            new_max_streams = min(
-                max_concurrent_streams.new_value,
-                self._h2_state.local_settings.max_concurrent_streams,
-            )
-            if new_max_streams and new_max_streams != self._max_streams:
-                # Never wait for permits while holding the read lock.
-                while new_max_streams > self._max_streams:
-                    if self._max_streams_deficit > 0:
-                        self._max_streams_deficit -= 1
-                    else:
-                        await self._max_streams_semaphore.release()
-                    self._max_streams += 1
-                while new_max_streams < self._max_streams:
-                    if not self._max_streams_semaphore.acquire_if_available():
-                        self._max_streams_deficit += 1
-                    self._max_streams -= 1
+        remote_max_streams = (
+            max_concurrent_streams.new_value
+            if max_concurrent_streams is not None
+            else self._h2_state.remote_settings.max_concurrent_streams
+        )
+        new_max_streams = min(
+            remote_max_streams,
+            self._h2_state.local_settings.max_concurrent_streams,
+        )
+        if new_max_streams and new_max_streams != self._max_streams:
+            # Never wait for permits while holding the read lock.
+            while new_max_streams > self._max_streams:
+                if self._max_streams_deficit > 0:
+                    self._max_streams_deficit -= 1
+                else:
+                    await self._max_streams_semaphore.release()
+                self._max_streams += 1
+            while new_max_streams < self._max_streams:
+                if not self._max_streams_semaphore.acquire_if_available():
+                    self._max_streams_deficit += 1
+                self._max_streams -= 1
 
     async def _response_closed(self, stream_id: int) -> None:
         async with self._state_lock:
@@ -536,7 +541,7 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
     # These context managers are not used in the standard flow, but are
     # useful for testing or working with connection instances directly.
 
-    async def __aenter__(self) -> AsyncHTTP2Connection:
+    async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(
@@ -578,3 +583,6 @@ class HTTP2ConnectionByteStream:
             kwargs = {"stream_id": self._stream_id}
             async with Trace("response_closed", logger, self._request, kwargs):
                 await self._connection._response_closed(stream_id=self._stream_id)
+
+
+AsyncHTTP2Connection.__module__ = "httpcore2"

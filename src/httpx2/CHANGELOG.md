@@ -4,6 +4,82 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## 2.18.1 (December 7th, 2026)
+
+No changes since `2.18.0`. Version bumped to stay in lockstep with `httpcore2`.
+
+## 2.18.0 (December 4th, 2026)
+
+### Changed
+
+* Limit the length of a single line buffered by `Response.iter_lines()` and `Response.aiter_lines()` to 1,048,576 characters by default, raising `DecodingError` once the limit is exceeded and closing the underlying response stream. Pass `max_line_length` to adjust the cap, or `max_line_length=None` to disable it.
+  ([#1391](https://github.com/pydantic/httpx2/pull/1391))
+
+### Fixed
+
+* Strip the `Proxy-Authorization` header when following a redirect to a different origin, including same-host HTTP-to-HTTPS redirects.
+  ([#1389](https://github.com/pydantic/httpx2/pull/1389))
+* Reassemble fragmented WebSocket messages with a single join instead of repeated concatenation, avoiding quadratic copying on multi-frame messages.
+  ([#1272](https://github.com/pydantic/httpx2/pull/1272), [#1392](https://github.com/pydantic/httpx2/pull/1392))
+
+## 2.17.2 (December 4th, 2026)
+
+No changes since `2.17.1`. Version bumped to stay in lockstep with `httpcore2`.
+
+## 2.17.1 (December 2nd, 2026)
+
+No changes since `2.17.0`. Version bumped to stay in lockstep with `httpcore2`.
+
+## 2.17.0 (November 30th, 2026)
+
+### Changed
+
+* Cache the parsed form of the 128 most recent URL strings of up to 2,048 characters. Repeated requests to the same URL skip parsing and validation. The cached strings, including any credentials in them, stay in memory until they are evicted.
+  ([#1256](https://github.com/pydantic/httpx2/pull/1256))
+* Give the cookie jar the request URL without userinfo, query or fragment, and with at most 1024 bytes of path. Cookie handling no longer gets slower or uses more memory as the URL gets longer. A response to a URL whose directory is longer than 1024 bytes sets and deletes no cookies, and `http://user:pass@example.org/` now shares cookies with `http://example.org/`.
+  ([#1342](https://github.com/pydantic/httpx2/pull/1342))
+* Treat `[fe80::1%25en0]` and `[fe80::1%en0]` as the same host. `URL.host` returns the zone decoded, as `fe80::1%en0`, and `str(url)` and `URL.netloc` always write `%25`. A URL in the `%25` form failed to connect before. Cookies saved under a bare `%en0` URL no longer match after upgrading.
+  ([#1361](https://github.com/pydantic/httpx2/pull/1361))
+* Raise `TypeError` when `Timeout` is built from an unsupported value, such as an `httpx.Timeout`. Before, the request failed later, while connecting.
+  ([#1348](https://github.com/pydantic/httpx2/pull/1348))
+* Name the header in the `UnicodeEncodeError` raised when a header value cannot be encoded. The message now ends with `(header 'auth')`.
+  ([#1371](https://github.com/pydantic/httpx2/pull/1371))
+* Skip copying the client headers on requests that pass no `headers=`.
+  ([#1375](https://github.com/pydantic/httpx2/pull/1375))
+
+### Fixed
+
+* Apply `uds`, `local_address`, `retries` and `socket_options` to the connection to an HTTP proxy, and `retries` to the connection to a SOCKS proxy. `HTTPTransport` and `AsyncHTTPTransport` silently ignored them when `proxy` was set. SOCKS proxies still do not support `uds`, `local_address` and `socket_options`.
+  ([#1172](https://github.com/pydantic/httpx2/pull/1172))
+* Stop raising `RuntimeError: aclose(): asynchronous generator is already running` when the event loop shuts down, or the garbage collector runs, with streamed responses still open. `Response.aiter_bytes()` no longer calls `aiter_raw()`, so overriding `aiter_raw()` no longer affects `aiter_bytes()`, `aiter_text()`, `aiter_lines()` and `aread()`.
+  ([#1281](https://github.com/pydantic/httpx2/pull/1281))
+* Omit the IPv6 zone from the `Host` header. A request to `http://[fe80::1%en0]/` sent `Host: [fe80::1%en0]`, which servers such as Apache and lighttpd reject.
+  ([#1360](https://github.com/pydantic/httpx2/pull/1360))
+* Keep the cookie policy when copying `Cookies`. A policy on the client jar, such as one with `blocked_domains`, was ignored on requests that passed `cookies=`.
+  ([#1314](https://github.com/pydantic/httpx2/pull/1314))
+* Let a second `Response.aclose()` close the stream after the first call was cancelled or raised. Before, the response was already marked as closed and the stream stayed open.
+  ([#1353](https://github.com/pydantic/httpx2/pull/1353))
+* Set `response.elapsed` when a transport returns a response that is already closed, such as a `MockTransport` handler returning `Response(200, json=...)`. It raised `RuntimeError` before.
+  ([#1376](https://github.com/pydantic/httpx2/pull/1376))
+
+## 2.16.2 (November 16th, 2026)
+
+### Fixed
+
+* Restore the `Union` form of the type aliases in `httpx2._types`, such as `QueryParamTypes` and `HeaderTypes`. In `2.16.1` they were strings, so `Optional[QueryParamTypes]` raised `SyntaxError` and `QueryParamTypes | None` raised `TypeError` at runtime.
+  ([#1346](https://github.com/pydantic/httpx2/pull/1346))
+
+## 2.16.1 (November 16th, 2026)
+
+### Fixed
+
+* Return the response when a redirect has an invalid `Location` header and redirects are not followed, instead of raising `RemoteProtocolError`. `response.next_request` is `None` in that case.
+  ([#1064](https://github.com/pydantic/httpx2/pull/1064))
+* Match subdomains for `NO_PROXY` entries written as `*.example.com`, the same as `.example.com`. The entry never matched before, so those requests still went through the proxy.
+  ([#1277](https://github.com/pydantic/httpx2/pull/1277))
+* Parse Digest challenge parameter names case-insensitively, and allow whitespace around `=`. A challenge such as `Digest Realm="r", Nonce="n"` raised `ProtocolError` before.
+  ([#1315](https://github.com/pydantic/httpx2/pull/1315))
+
 ## 2.16.0 (October 21st, 2026)
 
 ### Changed

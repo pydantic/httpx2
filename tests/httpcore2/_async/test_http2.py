@@ -432,6 +432,20 @@ async def test_http2_request_to_incorrect_origin() -> None:
 
 
 @pytest.mark.anyio
+async def test_http2_request_without_host_header() -> None:
+    """
+    Requests sent directly to a connection must include a `Host` header,
+    which is used for the `:authority` pseudo-header.
+    """
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    stream = httpcore2.AsyncMockStream([])
+    async with httpcore2.AsyncHTTP2Connection(origin=origin, stream=stream) as conn:
+        request = httpcore2.Request("GET", "https://example.com/")
+        with pytest.raises(httpcore2.LocalProtocolError, match="Missing mandatory Host: header"):
+            await conn.handle_async_request(request)
+
+
+@pytest.mark.anyio
 async def test_http2_remote_max_streams_update() -> None:
     """
     If the remote server updates the maximum concurrent streams value, we should
@@ -479,6 +493,42 @@ async def test_http2_remote_max_streams_update() -> None:
                         conn._h2_state.local_settings.max_concurrent_streams,
                     )
                 i += 1
+
+
+@pytest.mark.anyio
+async def test_http2_remote_max_streams_omitted() -> None:
+    """
+    When the server's initial SETTINGS frame omits MAX_CONCURRENT_STREAMS,
+    concurrent streams should not remain serialized at 1.
+    """
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    stream = httpcore2.AsyncMockStream(
+        [
+            hyperframe.frame.SettingsFrame().serialize(),
+            hyperframe.frame.HeadersFrame(
+                stream_id=1,
+                data=hpack.Encoder().encode([(b":status", b"200")]),
+                flags=["END_HEADERS"],
+            ).serialize(),
+            hyperframe.frame.HeadersFrame(
+                stream_id=3,
+                data=hpack.Encoder().encode([(b":status", b"200")]),
+                flags=["END_HEADERS"],
+            ).serialize(),
+            hyperframe.frame.DataFrame(stream_id=1, data=b"response a", flags=["END_STREAM"]).serialize(),
+            hyperframe.frame.DataFrame(stream_id=3, data=b"response b", flags=["END_STREAM"]).serialize(),
+        ]
+    )
+
+    async with httpcore2.AsyncHTTP2Connection(origin=origin, stream=stream) as conn:
+        async with conn.stream("GET", "https://example.com/a") as response_a:
+            assert conn._max_streams == 100
+            async with conn.stream("GET", "https://example.com/b") as response_b:
+                assert response_a.status == response_b.status == 200
+                assert await response_a.aread() == b"response a"
+                assert await response_b.aread() == b"response b"
+
+        assert conn.is_idle()
 
 
 @pytest.mark.anyio

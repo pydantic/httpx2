@@ -201,7 +201,8 @@ Besides, `httpx2.Request()` does not support the `auth`, `timeout`, `follow_redi
 
 ## Mocking
 
-If you need to mock HTTPX2 requests in your tests, see [httpx2-pytest](third_party_packages.md#httpx2-pytest)
+If you need to mock HTTPX2 requests in your tests, see [httpx2-pytest](third_party_packages.md#httpx2-pytest),
+[httpx2-respx](third_party_packages.md#httpx2-respx)
 or [pytest-HTTPX2](third_party_packages.md#pytest-httpx2).
 
 ## Networking layer

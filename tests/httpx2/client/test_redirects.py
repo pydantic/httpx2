@@ -1,4 +1,4 @@
-import typing
+from collections.abc import Iterator
 
 import pytest
 
@@ -40,6 +40,11 @@ def redirects(request: httpx2.Request) -> httpx2.Response:
         status_code = httpx2.codes.SEE_OTHER
         raw_headers = [(b"location", "https://😇/".encode())]
         return httpx2.Response(status_code, headers=raw_headers)
+
+    elif request.url.path == "/data_redirect":
+        status_code = httpx2.codes.SEE_OTHER
+        headers = {"location": "data:text/html,hello"}
+        return httpx2.Response(status_code, headers=headers)
 
     elif request.url.path == "/no_scheme_redirect":
         status_code = httpx2.codes.SEE_OTHER
@@ -202,10 +207,19 @@ def test_malformed_redirect() -> None:
     assert len(response.history) == 1
 
 
-def test_invalid_redirect() -> None:
+@pytest.mark.parametrize("path", ["/invalid_redirect", "/data_redirect"])
+def test_invalid_redirect(path: str) -> None:
     client = httpx2.Client(transport=httpx2.MockTransport(redirects))
     with pytest.raises(httpx2.RemoteProtocolError):
-        client.get("http://example.org/invalid_redirect", follow_redirects=True)
+        client.get(f"http://example.org{path}", follow_redirects=True)
+
+
+@pytest.mark.parametrize("path", ["/invalid_redirect", "/data_redirect"])
+def test_invalid_redirect_not_followed(path: str) -> None:
+    client = httpx2.Client(transport=httpx2.MockTransport(redirects))
+    response = client.get(f"http://example.org{path}", follow_redirects=False)
+    assert response.status_code == httpx2.codes.SEE_OTHER
+    assert response.next_request is None
 
 
 def test_no_scheme_redirect() -> None:
@@ -299,6 +313,33 @@ def test_same_domain_https_redirect_with_auth_header() -> None:
     assert response.json()["headers"]["authorization"] == "abc"
 
 
+def test_cross_domain_redirect_with_proxy_auth_header() -> None:
+    client = httpx2.Client(transport=httpx2.MockTransport(redirects))
+    url = "https://example.com/cross_domain"
+    headers = {"Proxy-Authorization": "abc"}
+    response = client.get(url, headers=headers, follow_redirects=True)
+    assert response.url == "https://example.org/cross_domain_target"
+    assert "proxy-authorization" not in response.json()["headers"]
+
+
+def test_same_domain_redirect_with_proxy_auth_header() -> None:
+    client = httpx2.Client(transport=httpx2.MockTransport(redirects))
+    url = "https://example.org/cross_domain"
+    headers = {"Proxy-Authorization": "abc"}
+    response = client.get(url, headers=headers, follow_redirects=True)
+    assert response.url == "https://example.org/cross_domain_target"
+    assert response.json()["headers"]["proxy-authorization"] == "abc"
+
+
+def test_same_domain_https_redirect_with_proxy_auth_header() -> None:
+    client = httpx2.Client(transport=httpx2.MockTransport(redirects))
+    url = "http://example.org/cross_domain"
+    headers = {"Proxy-Authorization": "abc"}
+    response = client.get(url, headers=headers, follow_redirects=True)
+    assert response.url == "https://example.org/cross_domain_target"
+    assert "proxy-authorization" not in response.json()["headers"]
+
+
 def test_body_redirect() -> None:
     """
     A 308 redirect should preserve the request body.
@@ -376,7 +417,7 @@ def test_cannot_redirect_streaming_body() -> None:
     client = httpx2.Client(transport=ConsumeBodyTransport(redirects))
     url = "https://example.org/redirect_body"
 
-    def streaming_body() -> typing.Iterator[bytes]:
+    def streaming_body() -> Iterator[bytes]:
         yield b"Example request body"  # pragma: no cover
 
     with pytest.raises(httpx2.StreamConsumed):
@@ -454,7 +495,17 @@ def test_redirect_custom_scheme() -> None:
 
 
 @pytest.mark.anyio
-async def test_async_invalid_redirect() -> None:
+@pytest.mark.parametrize("path", ["/invalid_redirect", "/data_redirect"])
+async def test_async_invalid_redirect(path: str) -> None:
     async with httpx2.AsyncClient(transport=httpx2.MockTransport(redirects)) as client:
         with pytest.raises(httpx2.RemoteProtocolError):
-            await client.get("http://example.org/invalid_redirect", follow_redirects=True)
+            await client.get(f"http://example.org{path}", follow_redirects=True)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("path", ["/invalid_redirect", "/data_redirect"])
+async def test_async_invalid_redirect_not_followed(path: str) -> None:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(redirects)) as client:
+        response = await client.get(f"http://example.org{path}", follow_redirects=False)
+    assert response.status_code == httpx2.codes.SEE_OTHER
+    assert response.next_request is None

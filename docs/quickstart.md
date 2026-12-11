@@ -368,6 +368,16 @@ Or stream the text, on a line-by-line basis...
 
 HTTPX will use universal line endings, normalising all cases to `\n`.
 
+A line is buffered until its line ending arrives. By default, `iter_lines()` caps a single line at 1,048,576 characters and raises `DecodingError` once a line exceeds the limit. Pass `max_line_length` to change the cap:
+
+```pycon
+>>> with httpx2.stream("GET", "https://www.example.com") as r:
+...     for line in r.iter_lines(max_line_length=8 * 1024 * 1024):
+...         print(line)
+```
+
+Set `max_line_length=None` to buffer lines without a limit.
+
 In some cases you might want to access the raw bytes on the response without applying any HTTP content decoding. In this case any content encoding that the web server has applied such as `gzip`, `deflate`, `brotli`, or `zstd` will
 not be automatically decoded.
 
@@ -416,6 +426,18 @@ with additional API for accessing cookies by their domain or path.
 >>> r.json()
 {'cookies': {'cookie_on_domain': 'hello, there!'}}
 ```
+
+!!! note "Long request paths are shortened for cookie matching"
+    Cookies are matched against the scheme, host, and path of the request URL. Userinfo, the query string, and
+    the fragment play no part, so `http://user:pass@example.org/` and `http://example.org/` share cookies.
+
+    For long request paths, HTTPX2 gives the jar only the leading directories that fit in 1024 raw bytes,
+    plus their closing `/`. The jar escapes that prefix before matching it against cookie paths. This
+    bounds the work without imposing a 1024-byte limit on stored cookie paths.
+
+    A response to a URL whose directory is longer than 1024 bytes sets no cookies. A cookie with no `Path` is
+    scoped to the directory of the request. Scoping it to a shorter parent instead would send it to more URLs
+    than the server intended.
 
 ## Redirection and History
 
