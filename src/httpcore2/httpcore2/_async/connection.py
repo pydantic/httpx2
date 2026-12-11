@@ -15,6 +15,7 @@ from .._ssl import default_ssl_context
 from .._synchronization import AsyncLock
 from .._trace import Trace
 from .._types import SOCKET_OPTION
+from .._utils import tls_server_hostname
 from .http11 import AsyncHTTP11Connection
 from .interfaces import AsyncConnectionInterface
 
@@ -109,7 +110,7 @@ class AsyncHTTPConnection(AsyncConnectionInterface):
             try:
                 if self._uds is None:
                     kwargs = {
-                        "host": self._origin.normalized_host,
+                        "host": self._origin.host.decode("ascii"),
                         "port": self._origin.port,
                         "local_address": self._local_address,
                         "timeout": timeout,
@@ -135,7 +136,7 @@ class AsyncHTTPConnection(AsyncConnectionInterface):
 
                     kwargs = {
                         "ssl_context": ssl_context,
-                        "server_hostname": sni_hostname or self._origin.normalized_host,
+                        "server_hostname": tls_server_hostname(sni_hostname, self._origin.host),
                         "timeout": timeout,
                     }
                     async with Trace("start_tls", logger, request, kwargs) as trace:

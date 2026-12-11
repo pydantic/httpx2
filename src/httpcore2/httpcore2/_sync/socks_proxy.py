@@ -13,6 +13,7 @@ from .._models import URL, Origin, Request, Response, enforce_bytes, enforce_url
 from .._ssl import default_ssl_context
 from .._synchronization import Lock
 from .._trace import Trace
+from .._utils import tls_server_hostname
 from .connection import RETRIES_BACKOFF_FACTOR, exponential_backoff
 from .connection_pool import ConnectionPool
 from .http11 import HTTP11Connection
@@ -222,7 +223,7 @@ class Socks5Connection(ConnectionInterface):
                     # Connect to the remote host using socks5
                     kwargs = {
                         "stream": stream,
-                        "host": self._remote_origin.normalized_host,
+                        "host": self._remote_origin.host.decode("ascii"),
                         "port": self._remote_origin.port,
                         "auth": self._proxy_auth,
                         "timeouts": timeouts,
@@ -241,7 +242,7 @@ class Socks5Connection(ConnectionInterface):
 
                         kwargs = {
                             "ssl_context": ssl_context,
-                            "server_hostname": sni_hostname or self._remote_origin.normalized_host,
+                            "server_hostname": tls_server_hostname(sni_hostname, self._remote_origin.host),
                             "timeout": timeout,
                         }
                         with Trace("start_tls", logger, request, kwargs) as trace:
@@ -281,7 +282,7 @@ class Socks5Connection(ConnectionInterface):
 
         while True:
             kwargs: dict[str, typing.Any] = {
-                "host": self._proxy_origin.normalized_host,
+                "host": self._proxy_origin.host.decode("ascii"),
                 "port": self._proxy_origin.port,
                 "timeout": timeout,
             }

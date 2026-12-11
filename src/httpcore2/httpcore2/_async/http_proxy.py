@@ -20,6 +20,7 @@ from .._ssl import default_ssl_context
 from .._synchronization import AsyncLock
 from .._trace import Trace
 from .._types import SOCKET_OPTION, HeadersAsMapping, HeadersAsSequence
+from .._utils import tls_server_hostname
 from .connection import AsyncHTTPConnection
 from .connection_pool import AsyncConnectionPool
 from .http11 import AsyncHTTP11Connection
@@ -312,7 +313,7 @@ class AsyncTunnelHTTPConnection(AsyncConnectionInterface):
                 alpn_protocols = (["h2", "http/1.1"] if self._http1 else ["h2"]) if self._http2 else ["http/1.1"]
                 ssl_context.set_alpn_protocols(alpn_protocols)
 
-                server_hostname = request.extensions.get("sni_hostname") or self._remote_origin.normalized_host
+                server_hostname = tls_server_hostname(request.extensions.get("sni_hostname"), self._remote_origin.host)
                 kwargs = {
                     "ssl_context": ssl_context,
                     "server_hostname": server_hostname,
