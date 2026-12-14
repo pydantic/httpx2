@@ -69,8 +69,9 @@ while request is not None:
 
 !!! note "Client-level `auth=` is re-applied on `client.send()`"
     Unlike `requests`, `client.send()` applies client-level `auth=` on each call.
-    If you configure `Client(auth=...)`, pass `auth=None` on cross-origin redirect
-    hops or use `follow_redirects=True` so credentials are not re-applied.
+    If you configure `Client(auth=...)`, pass `auth=None` when sending
+    `response.next_request` or use `follow_redirects=True` so credentials stripped
+    on cross-origin redirects are not re-applied on later hops.
 
 ## Request Content
 
