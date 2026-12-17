@@ -8,7 +8,14 @@ import socksio
 
 from .._backends.sync import SyncBackend
 from .._backends.base import NetworkBackend, NetworkStream
-from .._exceptions import ConnectError, ConnectionNotAvailable, ConnectTimeout, ProxyError
+from .._exceptions import (
+    ConnectError,
+    ConnectionNotAvailable,
+    ConnectTimeout,
+    LocalProtocolError,
+    ProxyError,
+    map_exceptions,
+)
 from .._models import URL, Origin, Request, Response, enforce_bytes, enforce_url
 from .._ssl import default_ssl_context
 from .._synchronization import Lock
@@ -66,7 +73,8 @@ def _init_socks5_connection(
 
     # Auth method response
     incoming_bytes = stream.read(max_bytes=4096, timeout=read_timeout)
-    response = conn.receive_data(incoming_bytes)
+    with map_exceptions({socksio.ProtocolError: ProxyError}):
+        response = conn.receive_data(incoming_bytes)
     assert isinstance(response, socksio.socks5.SOCKS5AuthReply)
     if response.method != auth_method:
         requested = AUTH_METHODS.get(auth_method, "UNKNOWN")
@@ -77,25 +85,29 @@ def _init_socks5_connection(
         # Username/password request
         assert auth is not None
         username, password = auth
-        conn.send(socksio.socks5.SOCKS5UsernamePasswordRequest(username, password))
+        with map_exceptions({OverflowError: LocalProtocolError}):
+            conn.send(socksio.socks5.SOCKS5UsernamePasswordRequest(username, password))
         outgoing_bytes = conn.data_to_send()
         stream.write(outgoing_bytes, timeout=write_timeout)
 
         # Username/password response
         incoming_bytes = stream.read(max_bytes=4096, timeout=read_timeout)
-        response = conn.receive_data(incoming_bytes)
+        with map_exceptions({socksio.ProtocolError: ProxyError}):
+            response = conn.receive_data(incoming_bytes)
         assert isinstance(response, socksio.socks5.SOCKS5UsernamePasswordReply)
         if not response.success:
             raise ProxyError("Invalid username/password")
 
     # Connect request
-    conn.send(socksio.socks5.SOCKS5CommandRequest.from_address(socksio.socks5.SOCKS5Command.CONNECT, (host, port)))
+    with map_exceptions({OverflowError: LocalProtocolError}):
+        conn.send(socksio.socks5.SOCKS5CommandRequest.from_address(socksio.socks5.SOCKS5Command.CONNECT, (host, port)))
     outgoing_bytes = conn.data_to_send()
     stream.write(outgoing_bytes, timeout=write_timeout)
 
     # Connect response
     incoming_bytes = stream.read(max_bytes=4096, timeout=read_timeout)
-    response = conn.receive_data(incoming_bytes)
+    with map_exceptions({socksio.ProtocolError: ProxyError}):
+        response = conn.receive_data(incoming_bytes)
     assert isinstance(response, socksio.socks5.SOCKS5Reply)
     if response.reply_code != socksio.socks5.SOCKS5ReplyCode.SUCCEEDED:
         reply_code = REPLY_CODES.get(response.reply_code, "UNKOWN")
