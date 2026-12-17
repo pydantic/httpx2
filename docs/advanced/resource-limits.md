@@ -11,3 +11,12 @@ allow. (Defaults 20)
 limits = httpx2.Limits(max_keepalive_connections=5, max_connections=10)
 client = httpx2.Client(limits=limits)
 ```
+
+To override a single setting while keeping the library defaults for the rest, use `dataclasses.replace()` with `httpx2.DEFAULT_LIMITS`:
+
+```python
+import dataclasses
+
+limits = dataclasses.replace(httpx2.DEFAULT_LIMITS, keepalive_expiry=30.0)
+client = httpx2.Client(limits=limits)
+```

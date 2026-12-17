@@ -11,7 +11,7 @@ from ._urls import URL
 if TYPE_CHECKING:
     import ssl  # pragma: no cover
 
-__all__ = ["Limits", "Proxy", "Timeout", "create_ssl_context"]
+__all__ = ["DEFAULT_LIMITS", "DEFAULT_TIMEOUT", "Limits", "Proxy", "Timeout", "create_ssl_context"]
 
 
 class UnsetType:
@@ -70,7 +70,7 @@ def create_ssl_context(
     return ctx
 
 
-@dataclasses.dataclass(init=False, repr=False)
+@dataclasses.dataclass(init=False, repr=False, frozen=True)
 class Timeout:
     """
     Timeout configuration.
@@ -105,26 +105,26 @@ class Timeout:
             assert read is UNSET
             assert write is UNSET
             assert pool is UNSET
-            self.connect = timeout.connect
-            self.read = timeout.read
-            self.write = timeout.write
-            self.pool = timeout.pool
+            connect_value = timeout.connect
+            read_value = timeout.read
+            write_value = timeout.write
+            pool_value = timeout.pool
         elif isinstance(timeout, tuple):
             # Passed as a tuple.
-            self.connect = timeout[0]
-            self.read = timeout[1]
-            self.write = None if len(timeout) < 3 else timeout[2]
-            self.pool = None if len(timeout) < 4 else timeout[3]
+            connect_value = timeout[0]
+            read_value = timeout[1]
+            write_value = None if len(timeout) < 3 else timeout[2]
+            pool_value = None if len(timeout) < 4 else timeout[3]
         elif not (
             isinstance(connect, UnsetType)
             or isinstance(read, UnsetType)
             or isinstance(write, UnsetType)
             or isinstance(pool, UnsetType)
         ):
-            self.connect = connect
-            self.read = read
-            self.write = write
-            self.pool = pool
+            connect_value = connect
+            read_value = read
+            write_value = write
+            pool_value = pool
         else:
             if isinstance(timeout, UnsetType):
                 raise ValueError("httpx2.Timeout must either include a default, or set all four parameters explicitly.")
@@ -132,10 +132,15 @@ class Timeout:
                 raise TypeError(
                     f"Invalid timeout: expected a number, `None`, a tuple or `httpx2.Timeout`, got {type(timeout)!r}."
                 )
-            self.connect = timeout if isinstance(connect, UnsetType) else connect
-            self.read = timeout if isinstance(read, UnsetType) else read
-            self.write = timeout if isinstance(write, UnsetType) else write
-            self.pool = timeout if isinstance(pool, UnsetType) else pool
+            connect_value = timeout if isinstance(connect, UnsetType) else connect
+            read_value = timeout if isinstance(read, UnsetType) else read
+            write_value = timeout if isinstance(write, UnsetType) else write
+            pool_value = timeout if isinstance(pool, UnsetType) else pool
+
+        object.__setattr__(self, "connect", connect_value)
+        object.__setattr__(self, "read", read_value)
+        object.__setattr__(self, "write", write_value)
+        object.__setattr__(self, "pool", pool_value)
 
     def as_dict(self) -> dict[str, float | None]:
         return {
@@ -152,7 +157,7 @@ class Timeout:
         return f"{class_name}(connect={self.connect}, read={self.read}, write={self.write}, pool={self.pool})"
 
 
-@dataclasses.dataclass(kw_only=True)
+@dataclasses.dataclass(kw_only=True, frozen=True)
 class Limits:
     """
     Configuration for limits to various client behaviors.
@@ -213,7 +218,8 @@ class Proxy:
         return f"Proxy({url_str}{auth_str}{headers_str})"
 
 
-DEFAULT_TIMEOUT_CONFIG = Timeout(timeout=5.0)
+DEFAULT_TIMEOUT = Timeout(timeout=5.0)
+DEFAULT_TIMEOUT_CONFIG = DEFAULT_TIMEOUT
 DEFAULT_LIMITS = Limits(max_connections=100, max_keepalive_connections=20)
 DEFAULT_MAX_REDIRECTS = 20
 
