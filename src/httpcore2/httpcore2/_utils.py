@@ -17,6 +17,11 @@ from typing import TypeVar
 T = TypeVar("T")
 
 
+def tls_server_hostname(sni_hostname: str | None, host: bytes) -> str:
+    """Hostname for TLS SNI and certificate checks, without a trailing FQDN dot."""
+    return (sni_hostname or host.decode("ascii")).removesuffix(".")
+
+
 def is_socket_readable(sock: socket.socket | None) -> bool:
     """
     Return whether a socket, as identified by its file descriptor, is readable.
