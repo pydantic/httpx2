@@ -115,6 +115,15 @@ def test_header_update() -> None:
     }
 
 
+def test_request_headers_are_independent_from_client_headers() -> None:
+    client = httpx2.Client(headers={"X-Test": "client"})
+    request = client.build_request("GET", "https://example.org")
+
+    request.headers["X-Test"] = "request"
+
+    assert client.headers["X-Test"] == "client"
+
+
 def test_header_repeated_items() -> None:
     url = "http://example.org/echo_headers"
     client = httpx2.Client(transport=httpx2.MockTransport(echo_repeated_headers_items))
@@ -223,6 +232,31 @@ def test_host_with_non_default_port_in_url() -> None:
     }
 
 
+@pytest.mark.parametrize("zone", ["%en0", "%25en0"])
+def test_host_omits_ipv6_zone(zone: str) -> None:
+    request = httpx2.Request("GET", f"http://[fe80::1{zone}]:8080/")
+
+    assert request.headers["Host"] == "[fe80::1]:8080"
+    assert request.url.host in ("fe80::1%en0", "fe80::1%25en0")
+
+
+def test_host_keeps_percent_in_registered_name() -> None:
+    request = httpx2.Request("GET", "http://a%25b.example/")
+
+    assert request.headers["Host"] == "a%25b.example"
+
+
+def test_redirect_host_omits_ipv6_zone() -> None:
+    def redirect(request: httpx2.Request) -> httpx2.Response:
+        if request.url.host == "example.org":
+            return httpx2.Response(302, headers={"Location": "http://[fe80::1%25en0]/"})
+        return httpx2.Response(200, text=request.headers["Host"])
+
+    client = httpx2.Client(transport=httpx2.MockTransport(redirect), follow_redirects=True)
+
+    assert client.get("http://example.org/").text == "[fe80::1]"
+
+
 def test_request_auto_headers() -> None:
     request = httpx2.Request("GET", "https://www.example.org/")
     assert "host" in request.headers
@@ -238,6 +272,16 @@ def test_same_origin() -> None:
     assert headers["Host"] == request.url.netloc.decode("ascii")
 
 
+def test_same_origin_with_equivalent_ipv6_addresses() -> None:
+    origin = httpx2.URL("https://[0:0:0:0:0:0:0:1]/redirected")
+    request = httpx2.Request("GET", "https://[::1]/", headers={"Authorization": "secret"})
+
+    client = httpx2.Client()
+    headers = client._redirect_headers(request, origin, "GET")
+
+    assert headers["Authorization"] == "secret"
+
+
 def test_not_same_origin() -> None:
     origin = httpx2.URL("https://example.com")
     request = httpx2.Request("GET", "HTTP://EXAMPLE.COM:80")
@@ -248,6 +292,16 @@ def test_not_same_origin() -> None:
     assert headers["Host"] == origin.netloc.decode("ascii")
 
 
+def test_not_same_origin_with_percent_encoded_ipv6_scope() -> None:
+    origin = httpx2.URL("https://[2001:db8::10]")
+    request = httpx2.Request("GET", "https://[2001:db8::1%30]", headers={"Authorization": "secret"})
+
+    client = httpx2.Client()
+    headers = client._redirect_headers(request, origin, "GET")
+
+    assert "Authorization" not in headers
+
+
 def test_is_https_redirect() -> None:
     url = httpx2.URL("https://example.com")
     request = httpx2.Request("GET", "http://example.com", headers={"Authorization": "empty"})
@@ -256,6 +310,16 @@ def test_is_https_redirect() -> None:
     headers = client._redirect_headers(request, url, "GET")
 
     assert "Authorization" in headers
+
+
+def test_is_https_redirect_with_equivalent_ipv6_addresses() -> None:
+    url = httpx2.URL("https://[0:0:0:0:0:0:0:1]")
+    request = httpx2.Request("GET", "http://[::1]", headers={"Authorization": "secret"})
+
+    client = httpx2.Client()
+    headers = client._redirect_headers(request, url, "GET")
+
+    assert headers["Authorization"] == "secret"
 
 
 def test_is_not_https_redirect() -> None:

@@ -3,23 +3,25 @@ from __future__ import annotations
 import io
 import itertools
 import sys
-import typing
+from collections.abc import Callable, Iterable, Iterator
+from typing import TYPE_CHECKING, Any, TextIO, TypeVar
+from urllib.parse import unquote_to_bytes
 
 from .._models import Request, Response
 from .._types import SyncByteStream
 from .base import BaseTransport
 
-if typing.TYPE_CHECKING:
+if TYPE_CHECKING:
     from _typeshed import OptExcInfo  # pragma: no cover
     from _typeshed.wsgi import WSGIApplication  # pragma: no cover
 
-_T = typing.TypeVar("_T")
+_T = TypeVar("_T")
 
 
 __all__ = ["WSGITransport"]
 
 
-def _skip_leading_empty_chunks(body: typing.Iterable[_T]) -> typing.Iterable[_T]:
+def _skip_leading_empty_chunks(body: Iterable[_T]) -> Iterable[_T]:
     body = iter(body)
     for chunk in body:
         if chunk:
@@ -28,11 +30,11 @@ def _skip_leading_empty_chunks(body: typing.Iterable[_T]) -> typing.Iterable[_T]
 
 
 class WSGIByteStream(SyncByteStream):
-    def __init__(self, result: typing.Iterable[bytes]) -> None:
+    def __init__(self, result: Iterable[bytes]) -> None:
         self._close = getattr(result, "close", None)
         self._result = _skip_leading_empty_chunks(result)
 
-    def __iter__(self) -> typing.Iterator[bytes]:
+    def __iter__(self) -> Iterator[bytes]:
         yield from self._result
 
     def close(self) -> None:
@@ -77,7 +79,7 @@ class WSGITransport(BaseTransport):
         raise_app_exceptions: bool = True,
         script_name: str = "",
         remote_addr: str = "127.0.0.1",
-        wsgi_errors: typing.TextIO | None = None,
+        wsgi_errors: TextIO | None = None,
     ) -> None:
         self.app = app
         self.raise_app_exceptions = raise_app_exceptions
@@ -100,18 +102,21 @@ class WSGITransport(BaseTransport):
             "wsgi.run_once": False,
             "REQUEST_METHOD": request.method,
             "SCRIPT_NAME": self.script_name,
-            "PATH_INFO": request.url.path,
+            # PEP 3333 native strings carry the raw bytes as latin-1.
+            "PATH_INFO": unquote_to_bytes(request.url.raw_path.partition(b"?")[0]).decode("latin-1"),
             "QUERY_STRING": request.url.query.decode("ascii"),
             "SERVER_NAME": request.url.host,
             "SERVER_PORT": str(port),
             "SERVER_PROTOCOL": "HTTP/1.1",
             "REMOTE_ADDR": self.remote_addr,
         }
+        if request.content and "Content-Length" not in request.headers:
+            environ["CONTENT_LENGTH"] = str(len(request.content))
         for header_key, header_value in request.headers.raw:
             key = header_key.decode("ascii").upper().replace("-", "_")
             if key not in ("CONTENT_TYPE", "CONTENT_LENGTH"):
                 key = "HTTP_" + key
-            environ[key] = header_value.decode("ascii")
+            environ[key] = header_value.decode("latin-1")
 
         seen_status = None
         seen_response_headers = None
@@ -121,7 +126,7 @@ class WSGITransport(BaseTransport):
             status: str,
             response_headers: list[tuple[str, str]],
             exc_info: OptExcInfo | None = None,
-        ) -> typing.Callable[[bytes], typing.Any]:
+        ) -> Callable[[bytes], Any]:
             nonlocal seen_status, seen_response_headers, seen_exc_info
             seen_status = status
             seen_response_headers = response_headers
@@ -138,6 +143,6 @@ class WSGITransport(BaseTransport):
             raise seen_exc_info[1]
 
         status_code = int(seen_status.split()[0])
-        headers = [(key.encode("ascii"), value.encode("ascii")) for key, value in seen_response_headers]
+        headers = [(key.encode("ascii"), value.encode("latin-1")) for key, value in seen_response_headers]
 
         return Response(status_code, headers=headers, stream=stream)

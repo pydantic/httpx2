@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import typing
+from typing import TYPE_CHECKING
 
-if typing.TYPE_CHECKING:
+if TYPE_CHECKING:
     import wsproto
 
     from .._models import Response
@@ -41,7 +41,7 @@ class WebSocketDisconnect(HTTPXWSException):
 
 class WebSocketInvalidTypeReceived(HTTPXWSException):
     """
-    Raised when a event is not of the expected type.
+    Raised when an event is not of the expected type.
     """
 
     def __init__(self, event: wsproto.events.Event) -> None:

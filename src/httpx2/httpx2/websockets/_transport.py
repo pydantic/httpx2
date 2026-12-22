@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import contextlib
 import math
-import typing
+from collections.abc import Awaitable, Callable, Coroutine
 from types import TracebackType
+from typing import Any, Self, cast
 
 import anyio
 import wsproto
+from anyio.streams.stapled import StapledObjectStream
 from wsproto.frame_protocol import CloseReason
 
 from .._models import Request, Response
@@ -14,11 +16,11 @@ from .._transports.asgi import ASGITransport, _ASGIApp
 from .._types import AsyncByteStream
 from ._exceptions import WebSocketDisconnect, WebSocketUpgradeError
 
-Scope = dict[str, typing.Any]
-Message = dict[str, typing.Any]
-Receive = typing.Callable[[], typing.Awaitable[Message]]
-Send = typing.Callable[[Scope], typing.Coroutine[None, None, None]]
-ASGIApp = typing.Callable[[Scope, Receive, Send], typing.Coroutine[None, None, None]]
+Scope = dict[str, Any]
+Message = dict[str, Any]
+Receive = Callable[[], Awaitable[Message]]
+Send = Callable[[Scope], Coroutine[None, None, None]]
+ASGIApp = Callable[[Scope, Receive, Send], Coroutine[None, None, None]]
 
 
 class ASGIWebSocketTransportError(Exception):
@@ -45,12 +47,8 @@ class ASGIWebSocketAsyncNetworkStream:
     ) -> None:
         self.app = app
         self.scope = scope
-        self._receive_queue = anyio.streams.stapled.StapledObjectStream(
-            *anyio.create_memory_object_stream[Message](max_buffer_size=math.inf)
-        )
-        self._send_queue = anyio.streams.stapled.StapledObjectStream(
-            *anyio.create_memory_object_stream[Message](max_buffer_size=math.inf)
-        )
+        self._receive_queue = StapledObjectStream(*anyio.create_memory_object_stream[Message](max_buffer_size=math.inf))
+        self._send_queue = StapledObjectStream(*anyio.create_memory_object_stream[Message](max_buffer_size=math.inf))
         self._task_group = task_group
         self._initial_receive_timeout = initial_receive_timeout
         self.connection = wsproto.WSConnection(wsproto.ConnectionType.SERVER)
@@ -109,7 +107,14 @@ class ASGIWebSocketAsyncNetworkStream:
         return await self._exit_stack.__aexit__(exc_type, exc_val, exc_tb)
 
     async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
-        message: Message = await self.receive(timeout=timeout)
+        import httpcore2
+
+        try:
+            message: Message = await self.receive(timeout=timeout)
+        except anyio.EndOfStream:
+            return b""
+        except anyio.ClosedResourceError as exc:
+            raise httpcore2.ReadError() from exc
         type = message["type"]
 
         if type not in {"websocket.send", "websocket.close"}:
@@ -205,7 +210,7 @@ class ASGIWebSocketTransport(ASGITransport):
         self._exit_stack: contextlib.AsyncExitStack | None = None
         self._initial_receive_timeout = initial_receive_timeout
 
-    async def __aenter__(self) -> ASGIWebSocketTransport:
+    async def __aenter__(self) -> Self:
         async with contextlib.AsyncExitStack() as stack:
             self._task_group = await stack.enter_async_context(anyio.create_task_group())
             self._exit_stack = stack.pop_all()
@@ -273,9 +278,7 @@ class ASGIWebSocketTransport(ASGITransport):
         stream, accept_response = await self._task_group.start(self._create_asgi_websocket_async_network_stream)
         accept_response_lines = accept_response.decode("utf-8").splitlines()
         headers = [
-            typing.cast(tuple[str, str], line.split(": ", 1))
-            for line in accept_response_lines[1:]
-            if line.strip() != ""
+            cast(tuple[str, str], line.split(": ", 1)) for line in accept_response_lines[1:] if line.strip() != ""
         ]
 
         return Response(

@@ -1,5 +1,6 @@
 import ssl
-import typing
+from collections.abc import Iterable
+from typing import Any
 
 import hpack
 import hyperframe.frame
@@ -8,6 +9,7 @@ import pytest
 from httpcore2 import (
     SOCKET_OPTION,
     ConnectionPool,
+    HTTPProxy,
     MockBackend,
     MockStream,
     NetworkStream,
@@ -15,6 +17,8 @@ from httpcore2 import (
     Proxy,
     ProxyError,
 )
+
+from .test_connection import NeedsRetryBackend
 
 
 
@@ -105,88 +109,51 @@ def test_proxy_tunneling() -> None:
         assert not proxy.connections[0].can_handle_request(Origin(b"https", b"other.com", 443))
 
 
-class RecordingStream(MockStream):
-    """A mock stream that keeps everything written to it."""
-
-    def __init__(self, buffer: list[bytes], http2: bool = False) -> None:
-        super().__init__(buffer, http2)
-        self.written = b""
-
-    def write(self, buffer: bytes, timeout: float | None = None) -> None:
-        self.written += buffer
-
-
-class RecordingBackend(MockBackend):
-    def __init__(self, buffer: list[bytes], http2: bool = False) -> None:
-        super().__init__(buffer, http2)
-        self.stream = RecordingStream(list(buffer), http2=http2)
-
-    def connect_tcp(
-        self,
-        host: str,
-        port: int,
-        timeout: float | None = None,
-        local_address: str | None = None,
-        socket_options: typing.Iterable[SOCKET_OPTION] | None = None,
-    ) -> MockStream:
-        return self.stream
-
-
 
 def test_proxy_forwarding_to_ipv6_host() -> None:
     """
-    Send an HTTP request for an IPv6 address literal via a proxy.
-
     The absolute-form request target is a URI, so the address is bracketed.
     """
-    network_backend = RecordingBackend(
-        [
-            b"HTTP/1.1 200 OK\r\n",
-            b"Content-Length: 0\r\n",
-            b"\r\n",
-        ]
-    )
+    events: dict[str, dict[str, Any]] = {}
 
-    with ConnectionPool(
-        proxy=Proxy("http://localhost:8080/"),
-        network_backend=network_backend,
-    ) as proxy:
-        response = proxy.request("GET", "http://[::1]:1234/")
-        assert response.status == 200
+    def trace(name: str, info: dict[str, Any]) -> None:
+        events[name] = info
 
-    request_line = network_backend.stream.written.split(b"\r\n")[0]
-    assert request_line == b"GET http://[::1]:1234/ HTTP/1.1"
-    assert b"\r\nHost: [::1]:1234\r\n" in network_backend.stream.written
+    network_backend = MockBackend([b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"])
+    with ConnectionPool(proxy=Proxy("http://localhost:8080"), network_backend=network_backend) as pool:
+        pool.request("GET", "http://[::1]:1234/", extensions={"trace": trace})
+
+    request = events["http11.send_request_headers.started"]["request"]
+    assert request.url.target == b"http://[::1]:1234/"
+    assert (b"Host", b"[::1]:1234") in request.headers
 
 
 
 def test_proxy_tunneling_to_ipv6_host() -> None:
     """
-    Send an HTTPS request for an IPv6 address literal via a proxy.
-
     The CONNECT target is in authority-form, so the address is bracketed.
     """
-    network_backend = RecordingBackend(
+    events: dict[str, list[dict[str, Any]]] = {}
+
+    def trace(name: str, info: dict[str, Any]) -> None:
+        events.setdefault(name, []).append(info)
+
+    network_backend = MockBackend(
         [
-            # The initial response to the proxy CONNECT
-            b"HTTP/1.1 200 OK\r\n\r\n",
-            # The actual response from the remote server
-            b"HTTP/1.1 200 OK\r\n",
-            b"Content-Length: 0\r\n",
-            b"\r\n",
+            b"HTTP/1.1 200 Connection established\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
         ]
     )
+    with ConnectionPool(proxy=Proxy("http://localhost:8080"), network_backend=network_backend) as pool:
+        pool.request("GET", "https://[::1]:8443/", extensions={"trace": trace})
 
-    with ConnectionPool(
-        proxy=Proxy("http://localhost:8080/"),
-        network_backend=network_backend,
-    ) as proxy:
-        response = proxy.request("GET", "https://[::1]:8443/")
-        assert response.status == 200
-
-    request_line = network_backend.stream.written.split(b"\r\n")[0]
-    assert request_line == b"CONNECT [::1]:8443 HTTP/1.1"
-    assert b"\r\nHost: [::1]:8443\r\n" in network_backend.stream.written
+    requests = [info["request"] for info in events["http11.send_request_headers.started"]]
+    assert [(request.method, request.url.target) for request in requests] == [
+        (b"CONNECT", b"[::1]:8443"),
+        (b"GET", b"/"),
+    ]
+    for request in requests:
+        assert (b"Host", b"[::1]:8443") in request.headers
 
 
 # We need to adapt the mock backend here slightly in order to deal
@@ -211,7 +178,7 @@ class HTTP1ThenHTTP2Backend(MockBackend):
         port: int,
         timeout: float | None = None,
         local_address: str | None = None,
-        socket_options: typing.Iterable[SOCKET_OPTION] | None = None,
+        socket_options: Iterable[SOCKET_OPTION] | None = None,
     ) -> NetworkStream:
         return HTTP1ThenHTTP2Stream(list(self._buffer))
 
@@ -318,9 +285,161 @@ def test_proxy_tunneling_with_auth() -> None:
         assert response.content == b"Hello, world!"
 
 
+
+def test_proxy_forwarding_retries() -> None:
+    """
+    The `retries` option is honored when connecting to a forwarding proxy.
+    """
+    network_backend = NeedsRetryBackend(
+        [
+            b"HTTP/1.1 200 OK\r\n",
+            b"Content-Type: plain/text\r\n",
+            b"Content-Length: 13\r\n",
+            b"\r\n",
+            b"Hello, world!",
+        ]
+    )
+
+    with ConnectionPool(
+        proxy=Proxy("http://localhost:8080/"),
+        retries=3,
+        network_backend=network_backend,
+    ) as proxy:
+        response = proxy.request("GET", "http://example.com/")
+        assert response.status == 200
+        assert response.content == b"Hello, world!"
+
+
+
+def test_proxy_tunneling_retries() -> None:
+    """
+    The `retries` option is honored when connecting to a tunneling proxy.
+    """
+    network_backend = NeedsRetryBackend(
+        [
+            # The initial response to the proxy CONNECT
+            b"HTTP/1.1 200 OK\r\n\r\n",
+            # The actual response from the remote server
+            b"HTTP/1.1 200 OK\r\n",
+            b"Content-Type: plain/text\r\n",
+            b"Content-Length: 13\r\n",
+            b"\r\n",
+            b"Hello, world!",
+        ]
+    )
+
+    with HTTPProxy(
+        proxy_url="http://localhost:8080/",
+        retries=3,
+        network_backend=network_backend,
+    ) as proxy:
+        response = proxy.request("GET", "https://example.com/")
+        assert response.status == 200
+        assert response.content == b"Hello, world!"
+
+
 def test_proxy_headers() -> None:
     proxy = Proxy(
         url="http://localhost:8080/",
         auth=("username", "password"),
     )
     assert proxy.headers == [(b"Proxy-Authorization", b"Basic dXNlcm5hbWU6cGFzc3dvcmQ=")]
+
+
+
+@pytest.mark.parametrize(
+    "method, target, forwarding_target",
+    [
+        ("GET", b"/custom^path", b"http://example.com/custom^path"),
+        ("OPTIONS", b"*", b"*"),
+        ("CONNECT", b"example.com:443", b"example.com:443"),
+        ("GET", b"http://example.com/custom^path", b"http://example.com/custom^path"),
+    ],
+)
+def test_proxy_forwarding_preserves_target_extension(
+    method: str, target: bytes, forwarding_target: bytes
+) -> None:
+    events: dict[str, dict[str, Any]] = {}
+
+    def trace(name: str, info: dict[str, Any]) -> None:
+        events[name] = info
+
+    network_backend = MockBackend([b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"])
+    extensions = {"target": target, "trace": trace}
+    expected_extensions = extensions.copy()
+    with ConnectionPool(proxy=Proxy("http://localhost:8080"), network_backend=network_backend) as pool:
+        pool.request(method, "http://example.com/", extensions=extensions)
+
+    request = events["http11.send_request_headers.started"]["request"]
+    assert request.url.target == forwarding_target
+    assert extensions == expected_extensions
+
+
+
+def test_proxy_tunneling_preserves_target_extension() -> None:
+    events: dict[str, list[dict[str, Any]]] = {}
+
+    def trace(name: str, info: dict[str, Any]) -> None:
+        events.setdefault(name, []).append(info)
+
+    network_backend = MockBackend(
+        [
+            b"HTTP/1.1 200 Connection established\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+        ]
+    )
+    extensions = {"target": b"/custom^path", "trace": trace}
+    expected_extensions = extensions.copy()
+    with ConnectionPool(proxy=Proxy("http://localhost:8080"), network_backend=network_backend) as pool:
+        pool.request("GET", "https://example.com/", extensions=extensions)
+
+    requests = [info["request"] for info in events["http11.send_request_headers.started"]]
+    assert [(request.method, request.url.target) for request in requests] == [
+        (b"CONNECT", b"example.com:443"),
+        (b"GET", b"/custom^path"),
+    ]
+    assert extensions == expected_extensions
+
+
+
+def test_proxy_forwarding_uses_proxy_tls_hostname() -> None:
+    events: dict[str, dict[str, Any]] = {}
+
+    def trace(name: str, info: dict[str, Any]) -> None:
+        events[name] = info
+
+    network_backend = MockBackend([b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK"])
+    extensions = {"sni_hostname": "example.com", "trace": trace}
+    expected_extensions = extensions.copy()
+    with ConnectionPool(proxy=Proxy("https://localhost:8080"), network_backend=network_backend) as pool:
+        pool.request("GET", "http://192.0.2.1/", extensions=extensions)
+
+    assert events["connection.start_tls.started"]["server_hostname"] == "localhost"
+    assert extensions == expected_extensions
+
+
+
+@pytest.mark.parametrize(
+    "sni_extensions, expected_hostname",
+    [({}, "192.0.2.1"), ({"sni_hostname": "example.com"}, "example.com")],
+)
+def test_proxy_tunneling_respects_sni_hostname(sni_extensions: dict[str, str], expected_hostname: str) -> None:
+    events: dict[str, dict[str, Any]] = {}
+
+    def trace(name: str, info: dict[str, Any]) -> None:
+        events[name] = info
+
+    network_backend = MockBackend(
+        [
+            b"HTTP/1.1 200 Connection established\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK",
+        ]
+    )
+    extensions = {"trace": trace, **sni_extensions}
+    expected_extensions = extensions.copy()
+    with ConnectionPool(proxy=Proxy("https://localhost:8080"), network_backend=network_backend) as pool:
+        pool.request("GET", "https://192.0.2.1/", extensions=extensions)
+
+    assert events["connection.start_tls.started"]["server_hostname"] == "localhost"
+    assert events["proxy.start_tls.started"]["server_hostname"] == expected_hostname
+    assert extensions == expected_extensions

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import ipaddress
 import sys
-import typing
+from collections.abc import ItemsView, Iterator, KeysView, Mapping, ValuesView
+from dataclasses import dataclass
+from typing import Any
 from urllib.parse import parse_qs, unquote, urlencode
 
 import idna
@@ -16,7 +19,7 @@ from ._types import QueryParamTypes
 from ._urlparse import urlparse
 from ._utils import primitive_value_to_str
 
-__all__ = ["URL", "QueryParams"]
+__all__ = ["URL", "Origin", "QueryParams"]
 
 
 class URL:
@@ -32,7 +35,7 @@ class URL:
     assert url.port == 1234
     assert url.netloc == b"xn--mller-kva.de:1234"
     assert url.path == "/pa th"
-    assert url.query == b"?search=ab"
+    assert url.query == b"search=ab"
     assert url.raw_path == b"/pa%20th?search=ab"
     assert url.fragment == "anchorlink"
 
@@ -81,7 +84,7 @@ class URL:
       themselves.
     """
 
-    def __init__(self, url: URL | str = "", **kwargs: typing.Any) -> None:
+    def __init__(self, url: URL | str = "", **kwargs: Any) -> None:
         if kwargs:
             allowed = {
                 "scheme": str,
@@ -188,6 +191,9 @@ class URL:
 
         url = httpx2.URL("https://[::ffff:192.168.0.1]")
         assert url.host == "::ffff:192.168.0.1"
+
+        url = httpx2.URL("http://[fe80::1%25en0]")
+        assert url.host == "fe80::1%en0"
         """
         host: str = self._uri_reference.host
 
@@ -328,7 +334,17 @@ class URL:
         """
         return not self.is_absolute_url
 
-    def copy_with(self, **kwargs: typing.Any) -> URL:
+    @property
+    def origin(self) -> Origin:
+        """
+        The URL origin as an immutable, hashable `Origin` value.
+
+        The origin consists of the URL scheme, host, and effective port.
+        User information, path, query, and fragment components are excluded.
+        """
+        return Origin(self)
+
+    def copy_with(self, **kwargs: Any) -> URL:
         """
         Copy this URL, returning a new URL with some components altered.
         Accepts the same set of parameters as the components that are made
@@ -343,10 +359,10 @@ class URL:
         """
         return URL(self, **kwargs)
 
-    def copy_set_param(self, key: str, value: typing.Any = None) -> URL:
+    def copy_set_param(self, key: str, value: Any = None) -> URL:
         return self.copy_with(params=self.params.set(key, value))
 
-    def copy_add_param(self, key: str, value: typing.Any = None) -> URL:
+    def copy_add_param(self, key: str, value: Any = None) -> URL:
         return self.copy_with(params=self.params.add(key, value))
 
     def copy_remove_param(self, key: str) -> URL:
@@ -372,26 +388,20 @@ class URL:
     def __hash__(self) -> int:
         return hash(str(self))
 
-    def __eq__(self, other: typing.Any) -> bool:
+    def __eq__(self, other: object) -> bool:
         return isinstance(other, (URL, str)) and str(self) == str(URL(other))
 
     def __str__(self) -> str:
         return str(self._uri_reference)
 
     def __repr__(self) -> str:
-        scheme, userinfo, host, port, path, query, fragment = self._uri_reference
+        scheme, userinfo, _, _, path, query, fragment = self._uri_reference
 
         if ":" in userinfo:
             # Mask any password component.
             userinfo = f"{userinfo.split(':')[0]}:[secure]"
 
-        authority = "".join(
-            [
-                f"{userinfo}@" if userinfo else "",
-                f"[{host}]" if ":" in host else host,
-                f":{port}" if port is not None else "",
-            ]
-        )
+        authority = (f"{userinfo}@" if userinfo else "") + self._uri_reference.netloc
         url = "".join(
             [
                 f"{self.scheme}:" if scheme else "",
@@ -409,7 +419,7 @@ class URL:
     def raw(self) -> tuple[bytes, bytes, int, bytes]:  # pragma: no cover
         import collections
 
-        RawURL = collections.namedtuple("RawURL", ["raw_scheme", "raw_host", "port", "raw_path"])
+        RawURL = collections.namedtuple("RawURL", ["raw_scheme", "raw_host", "port", "raw_path"])  # noqa: PYI024
         return RawURL(
             raw_scheme=self.raw_scheme,
             raw_host=self.raw_host,
@@ -418,12 +428,57 @@ class URL:
         )
 
 
-class QueryParams(typing.Mapping[str, str]):
+_ORIGIN_DEFAULT_PORTS = {
+    "ftp": 21,
+    "http": 80,
+    "https": 443,
+    "ws": 80,
+    "wss": 443,
+}
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class Origin:
+    """
+    The scheme, host, and effective port of a URL.
+
+    Origins are normalized, immutable, comparable, and hashable.
+
+    See RFC 9110, Section 4.3.1: https://www.rfc-editor.org/rfc/rfc9110.html#name-uri-origin
+    """
+
+    scheme: str
+    host: str
+    port: int | None
+
+    def __init__(self, url: URL | str) -> None:
+        if not isinstance(url, URL):
+            url = URL(url)
+
+        if url.is_relative_url:
+            raise ValueError("URL must be absolute to have an origin")
+
+        host = url.host
+        if b":" in url.raw_host:
+            # IPv6 addresses may have multiple equivalent string forms. Store
+            # their canonical compressed form so origin equality is numeric.
+            host = str(ipaddress.IPv6Address(url.raw_host.decode("ascii")))
+
+        port = url.port
+        if port is None:
+            port = _ORIGIN_DEFAULT_PORTS.get(url.scheme)
+
+        object.__setattr__(self, "scheme", url.scheme)
+        object.__setattr__(self, "host", host)
+        object.__setattr__(self, "port", port)
+
+
+class QueryParams(Mapping[str, str]):
     """
     URL query parameters, as a multi-dict.
     """
 
-    def __init__(self, *args: QueryParamTypes | None, **kwargs: typing.Any) -> None:
+    def __init__(self, *args: QueryParamTypes | None, **kwargs: Any) -> None:
         assert len(args) < 2, "Too many arguments."
         assert not (args and kwargs), "Cannot mix named and unnamed arguments."
 
@@ -435,7 +490,7 @@ class QueryParams(typing.Mapping[str, str]):
         elif isinstance(value, QueryParams):
             self._dict = {k: list(v) for k, v in value._dict.items()}
         else:
-            dict_value: dict[typing.Any, list[typing.Any]] = {}
+            dict_value: dict[Any, list[Any]] = {}
             if isinstance(value, (list, tuple)):
                 # Convert list inputs like:
                 #     [("a", "123"), ("a", "456"), ("b", "789")]
@@ -455,7 +510,7 @@ class QueryParams(typing.Mapping[str, str]):
             # representations, and coerce `None` values to the empty string.
             self._dict = {str(k): [primitive_value_to_str(item) for item in v] for k, v in dict_value.items()}
 
-    def keys(self) -> typing.KeysView[str]:
+    def keys(self) -> KeysView[str]:
         """
         Return all the keys in the query params.
 
@@ -466,7 +521,7 @@ class QueryParams(typing.Mapping[str, str]):
         """
         return self._dict.keys()
 
-    def values(self) -> typing.ValuesView[str]:
+    def values(self) -> ValuesView[str]:
         """
         Return all the values in the query params. If a key occurs more than once
         only the first item for that key is returned.
@@ -478,7 +533,7 @@ class QueryParams(typing.Mapping[str, str]):
         """
         return {k: v[0] for k, v in self._dict.items()}.values()
 
-    def items(self) -> typing.ItemsView[str, str]:
+    def items(self) -> ItemsView[str, str]:
         """
         Return all items in the query params. If a key occurs more than once
         only the first item for that key is returned.
@@ -504,7 +559,7 @@ class QueryParams(typing.Mapping[str, str]):
             multi_items.extend([(k, i) for i in v])
         return multi_items
 
-    def get(self, key: typing.Any, default: typing.Any = None) -> typing.Any:
+    def get(self, key: Any, default: Any = None) -> Any:
         """
         Get a value from the query param for a given key. If the key occurs
         more than once, then only the first value is returned.
@@ -529,7 +584,7 @@ class QueryParams(typing.Mapping[str, str]):
         """
         return list(self._dict.get(str(key), []))
 
-    def set(self, key: str, value: typing.Any = None) -> QueryParams:
+    def set(self, key: str, value: Any = None) -> QueryParams:
         """
         Return a new QueryParams instance, setting the value of a key.
 
@@ -544,7 +599,7 @@ class QueryParams(typing.Mapping[str, str]):
         q._dict[str(key)] = [primitive_value_to_str(value)]
         return q
 
-    def add(self, key: str, value: typing.Any = None) -> QueryParams:
+    def add(self, key: str, value: Any = None) -> QueryParams:
         """
         Return a new QueryParams instance, setting or appending the value of a key.
 
@@ -556,7 +611,7 @@ class QueryParams(typing.Mapping[str, str]):
         """
         q = QueryParams()
         q._dict = dict(self._dict)
-        q._dict[str(key)] = q.get_list(key) + [primitive_value_to_str(value)]
+        q._dict[str(key)] = [*q.get_list(key), primitive_value_to_str(value)]
         return q
 
     def remove(self, key: str) -> QueryParams:
@@ -592,13 +647,13 @@ class QueryParams(typing.Mapping[str, str]):
         q._dict = {**self._dict, **q._dict}
         return q
 
-    def __getitem__(self, key: typing.Any) -> str:
+    def __getitem__(self, key: Any) -> str:
         return self._dict[key][0]
 
-    def __contains__(self, key: typing.Any) -> bool:
+    def __contains__(self, key: Any) -> bool:
         return key in self._dict
 
-    def __iter__(self) -> typing.Iterator[typing.Any]:
+    def __iter__(self) -> Iterator[Any]:
         return iter(self.keys())
 
     def __len__(self) -> int:
@@ -610,7 +665,7 @@ class QueryParams(typing.Mapping[str, str]):
     def __hash__(self) -> int:
         return hash(str(self))
 
-    def __eq__(self, other: typing.Any) -> bool:
+    def __eq__(self, other: object) -> bool:
         if not isinstance(other, self.__class__):
             return False
         return sorted(self.multi_items()) == sorted(other.multi_items())
@@ -630,3 +685,12 @@ class QueryParams(typing.Mapping[str, str]):
         raise RuntimeError(
             "QueryParams are immutable since 0.18.0. Use `q = q.set(key, value)` to create an updated copy."
         )
+
+
+def host_header(url: URL) -> bytes:
+    # An IPv6 zone only has meaning on the client, so it is not sent to the server.
+    netloc = url.netloc
+    if netloc.startswith(b"["):
+        host, bracket, port = netloc.partition(b"]")
+        netloc = host.partition(b"%")[0] + bracket + port
+    return netloc

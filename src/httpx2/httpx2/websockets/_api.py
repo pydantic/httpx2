@@ -8,13 +8,19 @@ import queue
 import secrets
 import sys
 import threading
-import typing
+from collections.abc import AsyncGenerator, Callable, Generator
 from types import TracebackType
+from typing import TYPE_CHECKING, Any, Generic, Literal, Self, cast
 
 if sys.version_info >= (3, 13):
+    from queue import ShutDown as QueueShutDown  # pragma: no cover
     from typing import TypeVar  # pragma: no cover
 else:
     from typing_extensions import TypeVar  # pragma: no cover
+
+    class QueueShutDown(Exception):  # pragma: no cover
+        """Stand-in for `queue.ShutDown`, which is never raised before Python 3.13."""
+
 
 import anyio
 import wsproto
@@ -40,7 +46,7 @@ from ._exceptions import (
 from ._ping import AsyncPingManager, PingManager
 from ._transport import ASGIWebSocketAsyncNetworkStream
 
-if typing.TYPE_CHECKING:
+if TYPE_CHECKING:
     from httpcore2 import AsyncNetworkStream, NetworkStream
 
     from .._client import AsyncClient, Client, UseClientDefault
@@ -54,9 +60,9 @@ if typing.TYPE_CHECKING:
         TimeoutTypes,
     )
 
-JSONMode = typing.Literal["text", "binary"]
-TaskFunction = typing.TypeVar("TaskFunction")
-TaskResult = typing.TypeVar("TaskResult")
+JSONMode = Literal["text", "binary"]
+TaskFunction = TypeVar("TaskFunction")
+TaskResult = TypeVar("TaskResult")
 SyncSession = TypeVar("SyncSession", bound="WebSocketSession", default="WebSocketSession")
 AsyncSession = TypeVar("AsyncSession", bound="AsyncWebSocketSession", default="AsyncWebSocketSession")
 
@@ -123,7 +129,7 @@ class WebSocketSession:
         assert self._executor is not None
         return self._executor, self._should_close_task
 
-    def __enter__(self) -> WebSocketSession:
+    def __enter__(self) -> Self:
         self._background_receive_task = threading.Thread(
             target=self._background_receive, args=(self._max_message_size_bytes,)
         )
@@ -149,9 +155,17 @@ class WebSocketSession:
         tb: TracebackType | None,
     ) -> None:
         self.close()
-        self._background_receive_task.join()
-        if self._background_keepalive_ping_task is not None:
-            self._background_keepalive_ping_task.join()
+        # A task blocked on a full events queue only exits once there's room, or the queue shuts down.
+        if sys.version_info >= (3, 13):  # pragma: no cover - Python 3.13+ only
+            self._events.shutdown(immediate=True)
+            self._background_receive_task.join()
+            if self._background_keepalive_ping_task is not None:
+                self._background_keepalive_ping_task.join()
+        else:  # pragma: no cover - Python < 3.13 only
+            for task in (self._background_receive_task, self._background_keepalive_ping_task):
+                while task is not None and task.is_alive():
+                    with contextlib.suppress(queue.Empty):
+                        self._events.get(timeout=0.01)
 
     def ping(self, payload: bytes = b"") -> threading.Event:
         """
@@ -246,7 +260,7 @@ class WebSocketSession:
         event = wsproto.events.BytesMessage(data=data)
         self.send(event)
 
-    def send_json(self, data: typing.Any, mode: JSONMode = "text") -> None:
+    def send_json(self, data: Any, mode: JSONMode = "text") -> None:
         """
         Send JSON data.
 
@@ -315,6 +329,8 @@ class WebSocketSession:
             event = self._events.get(block=True, timeout=timeout)
         except queue.Empty as e:
             raise TimeoutError from e
+        except QueueShutDown as e:  # pragma: no cover - Python 3.13+ only
+            raise WebSocketDisconnect() from e
         if isinstance(event, HTTPXWSException):
             raise event
         if isinstance(event, wsproto.events.CloseConnection):
@@ -401,7 +417,7 @@ class WebSocketSession:
             return bytes(event.data)
         raise WebSocketInvalidTypeReceived(event)
 
-    def receive_json(self, timeout: float | None = None, mode: JSONMode = "text") -> typing.Any:
+    def receive_json(self, timeout: float | None = None, mode: JSONMode = "text") -> Any:
         """
         Receive JSON data from the server.
 
@@ -503,7 +519,8 @@ class WebSocketSession:
         """
         import httpcore2
 
-        partial_message_buffer: str | bytes | None = None
+        partial_message_fragments: list[str | bytes] = []
+        partial_message_size = 0
         try:
             while not self._should_close.is_set():
                 data = self._wait_until_closed(self._read_stream, max_bytes)
@@ -520,27 +537,34 @@ class WebSocketSession:
                     if isinstance(event, wsproto.events.CloseConnection):
                         self._should_close.set()
                     if isinstance(event, wsproto.events.Message):
+                        partial_message_size += len(event.data.encode() if isinstance(event.data, str) else event.data)
+                        if partial_message_size > max_bytes:
+                            self.close(CloseReason.MESSAGE_TOO_BIG, "Message too big")
+                            self._events.put(WebSocketDisconnect(CloseReason.MESSAGE_TOO_BIG, "Message too big"))
+                            break
                         # Unfinished message: bufferize
                         if not event.message_finished:
-                            if partial_message_buffer is None:
-                                partial_message_buffer = event.data
-                            else:
-                                partial_message_buffer += event.data
+                            if event.data:
+                                partial_message_fragments.append(event.data)
                         # Finished message but no buffer: just emit the event
-                        elif partial_message_buffer is None:
+                        elif not partial_message_fragments:
+                            partial_message_size = 0
                             self._events.put(event)
                         # Finished message with buffer: emit the full event
                         else:
                             event_type = type(event)
-                            full_message_event = event_type(partial_message_buffer + event.data)
-                            partial_message_buffer = None
+                            partial_message_fragments.append(event.data)
+                            full_message_event = event_type(_join_message_fragments(partial_message_fragments))
+                            partial_message_fragments = []
+                            partial_message_size = 0
                             self._events.put(full_message_event)
                         continue
                     self._events.put(event)
         except (httpcore2.ReadError, httpcore2.WriteError, EndOfStream):
             self.close(CloseReason.INTERNAL_ERROR, "Stream error")
-            self._events.put(WebSocketNetworkError())
-        except ShouldClose:
+            with contextlib.suppress(QueueShutDown):
+                self._events.put(WebSocketNetworkError())
+        except (ShouldClose, QueueShutDown):
             pass
 
     def _background_keepalive_ping(self, interval_seconds: float, timeout_seconds: float | None = None) -> None:
@@ -549,18 +573,19 @@ class WebSocketSession:
                 should_close = self._wait_until_closed(self._should_close.wait, interval_seconds)
                 if should_close:  # pragma: no cover
                     raise ShouldClose()
-                pong_callback = self.ping()
+                try:
+                    pong_callback = self.ping()
+                except wsproto.utilities.LocalProtocolError:
+                    return
                 if timeout_seconds is not None:
                     acknowledged = self._wait_until_closed(pong_callback.wait, timeout_seconds)
                     if not acknowledged:
                         self.close(CloseReason.INTERNAL_ERROR, "Keepalive ping timeout")
                         self._events.put(WebSocketNetworkError())
-        except ShouldClose:
+        except (ShouldClose, QueueShutDown):
             pass
 
-    def _wait_until_closed(
-        self, callable: typing.Callable[..., TaskResult], *args: typing.Any, **kwargs: typing.Any
-    ) -> TaskResult:
+    def _wait_until_closed(self, callable: Callable[..., TaskResult], *args: Any, **kwargs: Any) -> TaskResult:
         try:
             executor, should_close_task = self._get_executor_should_close_task()
             todo_task = executor.submit(callable, *args, **kwargs)
@@ -656,10 +681,10 @@ class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
             self._keepalive_ping_timeout_seconds = keepalive_ping_timeout_seconds
 
     @contextlib.asynccontextmanager
-    async def __asynccontextmanager__(self) -> typing.AsyncGenerator[AsyncWebSocketSession, None]:
+    async def __asynccontextmanager__(self) -> AsyncGenerator[AsyncWebSocketSession, None]:
         self._send_event, self._receive_event = anyio.create_memory_object_stream[
             wsproto.events.Event | HTTPXWSException
-        ]()
+        ](self._queue_size)
         self._background_task_group = anyio.create_task_group()
 
         async with self._send_event, self._receive_event, self._background_task_group:
@@ -786,7 +811,7 @@ class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
         event = wsproto.events.BytesMessage(data=data)
         await self.send(event)
 
-    async def send_json(self, data: typing.Any, mode: JSONMode = "text") -> None:
+    async def send_json(self, data: Any, mode: JSONMode = "text") -> None:
         """
         Send JSON data.
 
@@ -959,7 +984,7 @@ class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
             return bytes(event.data)
         raise WebSocketInvalidTypeReceived(event)
 
-    async def receive_json(self, timeout: float | None = None, mode: JSONMode = "text") -> typing.Any:
+    async def receive_json(self, timeout: float | None = None, mode: JSONMode = "text") -> Any:
         """
         Receive JSON data from the server.
 
@@ -1064,7 +1089,8 @@ class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
         """
         import httpcore2
 
-        partial_message_buffer: str | bytes | None = None
+        partial_message_fragments: list[str | bytes] = []
+        partial_message_size = 0
         try:
             while not self._should_close.is_set():
                 data = await self._read_stream(max_bytes)
@@ -1081,20 +1107,28 @@ class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
                     if isinstance(event, wsproto.events.CloseConnection):
                         self._should_close.set()
                     if isinstance(event, wsproto.events.Message):
+                        partial_message_size += len(event.data.encode() if isinstance(event.data, str) else event.data)
+                        if partial_message_size > max_bytes:
+                            await self.close(CloseReason.MESSAGE_TOO_BIG, "Message too big")
+                            await self._send_event.send(
+                                WebSocketDisconnect(CloseReason.MESSAGE_TOO_BIG, "Message too big")
+                            )
+                            break
                         # Unfinished message: bufferize
                         if not event.message_finished:
-                            if partial_message_buffer is None:
-                                partial_message_buffer = event.data
-                            else:
-                                partial_message_buffer += event.data
+                            if event.data:
+                                partial_message_fragments.append(event.data)
                         # Finished message but no buffer: just emit the event
-                        elif partial_message_buffer is None:
+                        elif not partial_message_fragments:
+                            partial_message_size = 0
                             await self._send_event.send(event)
                         # Finished message with buffer: emit the full event
                         else:
                             event_type = type(event)
-                            full_message_event = event_type(partial_message_buffer + event.data)
-                            partial_message_buffer = None
+                            partial_message_fragments.append(event.data)
+                            full_message_event = event_type(_join_message_fragments(partial_message_fragments))
+                            partial_message_fragments = []
+                            partial_message_size = 0
                             await self._send_event.send(full_message_event)
                         continue
                     await self._send_event.send(event)
@@ -1127,9 +1161,15 @@ class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
         return data
 
 
+def _join_message_fragments(fragments: list[str | bytes]) -> str | bytes:
+    if isinstance(fragments[0], str):
+        return "".join(cast(list[str], fragments))
+    return b"".join(cast(list[bytes], fragments))
+
+
 def _get_headers(
     subprotocols: list[str] | None,
-) -> dict[str, typing.Any]:
+) -> dict[str, Any]:
     headers = {
         "connection": "upgrade",
         "upgrade": "websocket",
@@ -1141,7 +1181,7 @@ def _get_headers(
     return headers
 
 
-class WebSocketClient(typing.Generic[SyncSession]):
+class WebSocketClient(Generic[SyncSession]):
     """
     A sync WebSocket client.
 
@@ -1151,7 +1191,10 @@ class WebSocketClient(typing.Generic[SyncSession]):
         client:
             HTTPX client to use.
         max_message_size_bytes:
-            Message size in bytes to receive from the server.
+            Maximum incoming message size in bytes.
+            Larger messages, including fragmented messages whose
+            cumulative size exceeds the limit, close the connection
+            with `MESSAGE_TOO_BIG`.
             Defaults to 65 KiB.
         queue_size:
             Size of the queue where the received messages will be held
@@ -1204,7 +1247,7 @@ class WebSocketClient(typing.Generic[SyncSession]):
         follow_redirects: bool | UseClientDefault = USE_CLIENT_DEFAULT,
         timeout: TimeoutTypes | UseClientDefault = USE_CLIENT_DEFAULT,
         extensions: RequestExtensions | None = None,
-    ) -> typing.Generator[SyncSession, None, None]:
+    ) -> Generator[SyncSession, None, None]:
         """
         Start a sync WebSocket session.
 
@@ -1287,7 +1330,7 @@ def connect_ws(
     follow_redirects: bool | UseClientDefault = USE_CLIENT_DEFAULT,
     timeout: TimeoutTypes | UseClientDefault = USE_CLIENT_DEFAULT,
     extensions: RequestExtensions | None = None,
-) -> typing.Generator[WebSocketSession, None, None]:
+) -> Generator[WebSocketSession, None, None]:
     """
     Start a sync WebSocket session.
 
@@ -1300,7 +1343,10 @@ def connect_ws(
             HTTPX client to use.
             If not provided, a default one will be initialized.
         max_message_size_bytes:
-            Message size in bytes to receive from the server.
+            Maximum incoming message size in bytes.
+            Larger messages, including fragmented messages whose
+            cumulative size exceeds the limit, close the connection
+            with `MESSAGE_TOO_BIG`.
             Defaults to 65 KiB.
         queue_size:
             Size of the queue where the received messages will be held
@@ -1384,7 +1430,7 @@ def connect_ws(
             yield websocket
 
 
-class AsyncWebSocketClient(typing.Generic[AsyncSession]):
+class AsyncWebSocketClient(Generic[AsyncSession]):
     """
     An async WebSocket client.
 
@@ -1394,7 +1440,10 @@ class AsyncWebSocketClient(typing.Generic[AsyncSession]):
         client:
             HTTPX client to use.
         max_message_size_bytes:
-            Message size in bytes to receive from the server.
+            Maximum incoming message size in bytes.
+            Larger messages, including fragmented messages whose
+            cumulative size exceeds the limit, close the connection
+            with `MESSAGE_TOO_BIG`.
             Defaults to 65 KiB.
         queue_size:
             Size of the queue where the received messages will be held
@@ -1447,7 +1496,7 @@ class AsyncWebSocketClient(typing.Generic[AsyncSession]):
         follow_redirects: bool | UseClientDefault = USE_CLIENT_DEFAULT,
         timeout: TimeoutTypes | UseClientDefault = USE_CLIENT_DEFAULT,
         extensions: RequestExtensions | None = None,
-    ) -> typing.AsyncGenerator[AsyncSession, None]:
+    ) -> AsyncGenerator[AsyncSession, None]:
         """
         Start an async WebSocket session.
 
@@ -1530,7 +1579,7 @@ async def aconnect_ws(
     follow_redirects: bool | UseClientDefault = USE_CLIENT_DEFAULT,
     timeout: TimeoutTypes | UseClientDefault = USE_CLIENT_DEFAULT,
     extensions: RequestExtensions | None = None,
-) -> typing.AsyncGenerator[AsyncWebSocketSession, None]:
+) -> AsyncGenerator[AsyncWebSocketSession, None]:
     """
     Start an async WebSocket session.
 
@@ -1543,7 +1592,10 @@ async def aconnect_ws(
             HTTPX client to use.
             If not provided, a default one will be initialized.
         max_message_size_bytes:
-            Message size in bytes to receive from the server.
+            Maximum incoming message size in bytes.
+            Larger messages, including fragmented messages whose
+            cumulative size exceeds the limit, close the connection
+            with `MESSAGE_TOO_BIG`.
             Defaults to 65 KiB.
         queue_size:
             Size of the queue where the received messages will be held

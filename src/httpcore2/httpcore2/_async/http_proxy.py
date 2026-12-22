@@ -3,9 +3,9 @@ from __future__ import annotations
 import base64
 import logging
 import ssl
-import typing
+from collections.abc import Iterable, Sequence
 
-from .._backends.base import SOCKET_OPTION, AsyncNetworkBackend
+from .._backends.base import AsyncNetworkBackend
 from .._exceptions import ProxyError
 from .._models import (
     URL,
@@ -20,22 +20,18 @@ from .._models import (
 from .._ssl import default_ssl_context
 from .._synchronization import AsyncLock
 from .._trace import Trace
+from .._types import SOCKET_OPTION, HeadersAsMapping, HeadersAsSequence
 from .connection import AsyncHTTPConnection
 from .connection_pool import AsyncConnectionPool
 from .http11 import AsyncHTTP11Connection
 from .interfaces import AsyncConnectionInterface
 
-ByteOrStr = bytes | str
-HeadersAsSequence = typing.Sequence[tuple[ByteOrStr, ByteOrStr]]
-HeadersAsMapping = typing.Mapping[ByteOrStr, ByteOrStr]
-
-
 logger = logging.getLogger("httpcore2.proxy")
 
 
 def merge_headers(
-    default_headers: typing.Sequence[tuple[bytes, bytes]] | None = None,
-    override_headers: typing.Sequence[tuple[bytes, bytes]] | None = None,
+    default_headers: Sequence[tuple[bytes, bytes]] | None = None,
+    override_headers: Sequence[tuple[bytes, bytes]] | None = None,
 ) -> list[tuple[bytes, bytes]]:
     """
     Append default_headers and override_headers, de-duplicating if a key exists
@@ -69,7 +65,7 @@ class AsyncHTTPProxy(AsyncConnectionPool):  # pragma: no cover
         local_address: str | None = None,
         uds: str | None = None,
         network_backend: AsyncNetworkBackend | None = None,
-        socket_options: typing.Iterable[SOCKET_OPTION] | None = None,
+        socket_options: Iterable[SOCKET_OPTION] | None = None,
     ) -> None:
         """
         A connection pool for making HTTP requests.
@@ -132,7 +128,7 @@ class AsyncHTTPProxy(AsyncConnectionPool):  # pragma: no cover
             password = enforce_bytes(proxy_auth[1], name="proxy_auth")
             userpass = username + b":" + password
             authorization = b"Basic " + base64.b64encode(userpass)
-            self._proxy_headers = [(b"Proxy-Authorization", authorization)] + self._proxy_headers
+            self._proxy_headers = [(b"Proxy-Authorization", authorization), *self._proxy_headers]
 
     def create_connection(self, origin: Origin) -> AsyncConnectionInterface:
         if origin.scheme == b"http":
@@ -141,7 +137,11 @@ class AsyncHTTPProxy(AsyncConnectionPool):  # pragma: no cover
                 proxy_headers=self._proxy_headers,
                 remote_origin=origin,
                 keepalive_expiry=self._keepalive_expiry,
+                retries=self._retries,
+                local_address=self._local_address,
+                uds=self._uds,
                 network_backend=self._network_backend,
+                socket_options=self._socket_options,
                 proxy_ssl_context=self._proxy_ssl_context,
             )
         return AsyncTunnelHTTPConnection(
@@ -153,7 +153,11 @@ class AsyncHTTPProxy(AsyncConnectionPool):  # pragma: no cover
             keepalive_expiry=self._keepalive_expiry,
             http1=self._http1,
             http2=self._http2,
+            retries=self._retries,
+            local_address=self._local_address,
+            uds=self._uds,
             network_backend=self._network_backend,
+            socket_options=self._socket_options,
         )
 
 
@@ -164,13 +168,19 @@ class AsyncForwardHTTPConnection(AsyncConnectionInterface):
         remote_origin: Origin,
         proxy_headers: HeadersAsMapping | HeadersAsSequence | None = None,
         keepalive_expiry: float | None = None,
+        retries: int = 0,
+        local_address: str | None = None,
+        uds: str | None = None,
         network_backend: AsyncNetworkBackend | None = None,
-        socket_options: typing.Iterable[SOCKET_OPTION] | None = None,
+        socket_options: Iterable[SOCKET_OPTION] | None = None,
         proxy_ssl_context: ssl.SSLContext | None = None,
     ) -> None:
         self._connection = AsyncHTTPConnection(
             origin=proxy_origin,
             keepalive_expiry=keepalive_expiry,
+            retries=retries,
+            local_address=local_address,
+            uds=uds,
             network_backend=network_backend,
             socket_options=socket_options,
             ssl_context=proxy_ssl_context,
@@ -185,14 +195,16 @@ class AsyncForwardHTTPConnection(AsyncConnectionInterface):
             scheme=self._proxy_origin.scheme,
             host=self._proxy_origin.host,
             port=self._proxy_origin.port,
-            target=bytes(request.url),
+            target=bytes(request.url) if request.url.target.startswith(b"/") else request.url.target,
         )
         proxy_request = Request(
             method=request.method,
             url=url,
             headers=headers,
             content=request.stream,
-            extensions=request.extensions,
+            extensions={
+                key: value for key, value in request.extensions.items() if key not in ("sni_hostname", "target")
+            },
         )
         return await self._connection.handle_async_request(proxy_request)
 
@@ -231,16 +243,22 @@ class AsyncTunnelHTTPConnection(AsyncConnectionInterface):
         remote_origin: Origin,
         ssl_context: ssl.SSLContext | None = None,
         proxy_ssl_context: ssl.SSLContext | None = None,
-        proxy_headers: typing.Sequence[tuple[bytes, bytes]] | None = None,
+        proxy_headers: Sequence[tuple[bytes, bytes]] | None = None,
         keepalive_expiry: float | None = None,
         http1: bool = True,
         http2: bool = False,
+        retries: int = 0,
+        local_address: str | None = None,
+        uds: str | None = None,
         network_backend: AsyncNetworkBackend | None = None,
-        socket_options: typing.Iterable[SOCKET_OPTION] | None = None,
+        socket_options: Iterable[SOCKET_OPTION] | None = None,
     ) -> None:
         self._connection: AsyncConnectionInterface = AsyncHTTPConnection(
             origin=proxy_origin,
             keepalive_expiry=keepalive_expiry,
+            retries=retries,
+            local_address=local_address,
+            uds=uds,
             network_backend=network_backend,
             socket_options=socket_options,
             ssl_context=proxy_ssl_context,
@@ -275,7 +293,9 @@ class AsyncTunnelHTTPConnection(AsyncConnectionInterface):
                     method=b"CONNECT",
                     url=connect_url,
                     headers=connect_headers,
-                    extensions=request.extensions,
+                    extensions={
+                        key: value for key, value in request.extensions.items() if key not in ("sni_hostname", "target")
+                    },
                 )
                 connect_response = await self._connection.handle_async_request(connect_request)
 
@@ -290,12 +310,13 @@ class AsyncTunnelHTTPConnection(AsyncConnectionInterface):
 
                 # Upgrade the stream to SSL
                 ssl_context = default_ssl_context() if self._ssl_context is None else self._ssl_context
-                alpn_protocols = ["http/1.1", "h2"] if self._http2 else ["http/1.1"]
+                alpn_protocols = (["h2", "http/1.1"] if self._http1 else ["h2"]) if self._http2 else ["http/1.1"]
                 ssl_context.set_alpn_protocols(alpn_protocols)
 
+                server_hostname = request.extensions.get("sni_hostname") or self._remote_origin.host.decode("ascii")
                 kwargs = {
                     "ssl_context": ssl_context,
-                    "server_hostname": self._remote_origin.host.decode("ascii"),
+                    "server_hostname": server_hostname,
                     "timeout": timeout,
                 }
                 async with Trace("start_tls", logger, request, kwargs) as trace:
@@ -351,3 +372,6 @@ class AsyncTunnelHTTPConnection(AsyncConnectionInterface):
 
     def __repr__(self) -> str:
         return f"<{self.__class__.__name__} [{self.info()}]>"
+
+
+AsyncHTTPProxy.__module__ = "httpcore2"

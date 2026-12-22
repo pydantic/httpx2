@@ -102,7 +102,7 @@ Any `gzip` and `deflate` HTTP response encodings will automatically
 be decoded for you. If `brotlipy` is installed, then the `brotli` response
 encoding will be supported. The `zstd` response encoding is supported
 on Python 3.14+ via the stdlib [`compression.zstd`][] module when it is
-available; on Python 3.13 and below it requires the `zstandard` package.
+available; on Python 3.13 and below it requires the `backports.zstd` package.
 
 For example, to create an image from binary data returned by a request, you can use the following code:
 
@@ -287,9 +287,10 @@ We can raise an exception for any responses which are not a 2xx success code:
 404
 >>> not_found.raise_for_status()
 Traceback (most recent call last):
-  File "/Users/tomchristie/GitHub/encode/httpcore/httpx2/models.py", line 837, in raise_for_status
-    raise HTTPStatusError(message, response=self)
-httpx2._exceptions.HTTPStatusError: 404 Client Error: Not Found for url: https://httpbin.org/status/404
+  File "<stdin>", line 1, in <module>
+  File "/path/to/site-packages/httpx2/_models.py", line 815, in raise_for_status
+    raise HTTPStatusError(message, request=request, response=self)
+httpx2.HTTPStatusError: Client error '404 Not Found' for url 'https://httpbin.org/status/404'
 For more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/404
 ```
 
@@ -367,6 +368,16 @@ Or stream the text, on a line-by-line basis...
 
 HTTPX will use universal line endings, normalising all cases to `\n`.
 
+A line is buffered until its line ending arrives. By default, `iter_lines()` caps a single line at 1,048,576 characters and raises `DecodingError` once a line exceeds the limit. Pass `max_line_length` to change the cap:
+
+```pycon
+>>> with httpx2.stream("GET", "https://www.example.com") as r:
+...     for line in r.iter_lines(max_line_length=8 * 1024 * 1024):
+...         print(line)
+```
+
+Set `max_line_length=None` to buffer lines without a limit.
+
 In some cases you might want to access the raw bytes on the response without applying any HTTP content decoding. In this case any content encoding that the web server has applied such as `gzip`, `deflate`, `brotli`, or `zstd` will
 not be automatically decoded.
 
@@ -415,6 +426,18 @@ with additional API for accessing cookies by their domain or path.
 >>> r.json()
 {'cookies': {'cookie_on_domain': 'hello, there!'}}
 ```
+
+!!! note "Long request paths are shortened for cookie matching"
+    Cookies are matched against the scheme, host, and path of the request URL. Userinfo, the query string, and
+    the fragment play no part, so `http://user:pass@example.org/` and `http://example.org/` share cookies.
+
+    For long request paths, HTTPX2 gives the jar only the leading directories that fit in 1024 raw bytes,
+    plus their closing `/`. The jar escapes that prefix before matching it against cookie paths. This
+    bounds the work without imposing a 1024-byte limit on stored cookie paths.
+
+    A response to a URL whose directory is longer than 1024 bytes sets no cookies. A cookie with no `Path` is
+    scoped to the directory of the request. Scoping it to a shorter parent instead would send it to more URLs
+    than the server intended.
 
 ## Redirection and History
 
