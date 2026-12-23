@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import io
 import sys
 import tracemalloc
@@ -108,6 +109,55 @@ def test_decoding_bounds_peak_memory(wbits: int) -> None:
 
     assert total == decoded_size
     assert peak < decoded_size // 8
+
+
+def test_gzip_multimember() -> None:
+    first = gzip.compress(b"hello ")
+    second = gzip.compress(b"world")
+
+    response = httpx2.Response(200, headers=[(b"Content-Encoding", b"gzip")], content=first + second)
+    assert response.content == b"hello world"
+
+    def streamed() -> Iterator[bytes]:
+        yield first
+        yield second[:1]
+        yield second[1:]
+
+    response = httpx2.Response(200, headers=[(b"Content-Encoding", b"gzip")], content=streamed())
+    assert response.read() == b"hello world"
+
+
+def test_gzip_many_empty_members() -> None:
+    body = b"x" * 4096
+    compressed = gzip.compress(b"") * 1000 + gzip.compress(body, compresslevel=0) + gzip.compress(b"end")
+    response = httpx2.Response(200, headers={"Content-Encoding": "gzip"}, content=compressed)
+    assert response.content == body + b"end"
+
+
+@pytest.mark.parametrize(
+    ("encoding", "wbits"),
+    [
+        (b"gzip", zlib.MAX_WBITS | 16),
+        (b"deflate", zlib.MAX_WBITS),
+        (b"deflate", -zlib.MAX_WBITS),
+    ],
+)
+@pytest.mark.parametrize("same_chunk", [True, False])
+def test_zlib_trailing_garbage_raises_decoding_error(encoding: bytes, wbits: int, same_chunk: bool) -> None:
+    compressor = zlib.compressobj(9, zlib.DEFLATED, wbits)
+    compressed = compressor.compress(b"hello") + compressor.flush()
+    trailer = b"\x00" * 1024
+
+    def raw() -> Iterator[bytes]:
+        if same_chunk:
+            yield compressed + trailer
+        else:
+            yield compressed
+            yield trailer
+
+    response = httpx2.Response(200, headers=[(b"Content-Encoding", encoding)], content=raw())
+    with pytest.raises(httpx2.DecodingError):
+        list(response.iter_bytes())
 
 
 def test_brotli() -> None:
