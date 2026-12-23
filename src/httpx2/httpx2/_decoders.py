@@ -138,6 +138,7 @@ class GZipDecoder(ContentDecoder):
                     remaining = remaining[MAX_GZIP_MEMBER_CHUNK_SIZE:]
 
                 if self.decompressor.eof:
+                    # Accept zero padding after complete members, as gzip.decompress() does.
                     if chunk[0] == 0:
                         chunk = bytes(chunk).lstrip(b"\x00")
                         continue
