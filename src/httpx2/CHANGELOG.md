@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
-* Ignore UTF-7 in response `Content-Type` headers and use `default_encoding` instead. To read a trusted UTF-7 response, set `response.encoding = "utf-7"` before reading the text.
+* Use `default_encoding` to decode text when the server declares UTF-7. `response.charset_encoding` still reports the declared charset. To decode a trusted response as UTF-7, set `response.encoding = "utf-7"` before reading the text.
 
 ## 2.18.1 (December 7th, 2026)
 
