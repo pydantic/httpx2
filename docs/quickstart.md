@@ -98,7 +98,7 @@ The response content can also be accessed as bytes, for non-text responses:
 b'<!doctype html>\n<html>\n<head>\n<title>Example Domain</title>...'
 ```
 
-HTTPX automatically decodes `gzip` and `deflate` responses. It accepts zero
+HTTPX2 automatically decodes `gzip` and `deflate` responses. It accepts zero
 padding between or after complete `gzip` members.
 
 If `brotlipy` is installed, then the `brotli` response
