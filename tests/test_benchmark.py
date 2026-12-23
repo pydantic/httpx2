@@ -91,6 +91,17 @@ def test_bench_gzip_decode(benchmark: BenchmarkFixture) -> None:
     benchmark(decode)
 
 
+@pytest.mark.parametrize("empty_members", [100, 1000])
+def test_bench_gzip_stream_many_members(benchmark: BenchmarkFixture, empty_members: int) -> None:
+    chunks = [GZIP_BODY, *([gzip.compress(b"")] * empty_members)]
+
+    def decode() -> bytes:
+        response = httpx2.Response(200, headers={"Content-Encoding": "gzip"}, content=iter(chunks))
+        return response.read()
+
+    assert benchmark(decode) == MEDIUM_JSON_BODY
+
+
 def test_bench_line_decoder(benchmark: BenchmarkFixture) -> None:
     text = "\n".join(f"line number {i} with some content" for i in range(256)) + "\n"
 
