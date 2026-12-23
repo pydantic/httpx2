@@ -111,19 +111,23 @@ def test_decoding_bounds_peak_memory(wbits: int) -> None:
     assert peak < decoded_size // 8
 
 
-def test_gzip_multimember() -> None:
+def test_gzip_zero_padding() -> None:
+    content = gzip.compress(b"hello") + b"\x00"
+    response = httpx2.Response(200, headers={"Content-Encoding": "gzip"}, content=content)
+    assert response.content == b"hello"
+
+
+@pytest.mark.parametrize("padding", [b"", b"\x00" * 2048], ids=["unpadded", "zero-padded"])
+def test_gzip_multimember(padding: bytes) -> None:
     first = gzip.compress(b"hello ")
     second = gzip.compress(b"world")
+    headers = {"Content-Encoding": "gzip"}
 
-    response = httpx2.Response(200, headers=[(b"Content-Encoding", b"gzip")], content=first + second)
+    response = httpx2.Response(200, headers=headers, content=first + padding + second + padding)
     assert response.content == b"hello world"
 
-    def streamed() -> Iterator[bytes]:
-        yield first
-        yield second[:1]
-        yield second[1:]
-
-    response = httpx2.Response(200, headers=[(b"Content-Encoding", b"gzip")], content=streamed())
+    chunks = [first, padding, padding + second[:1], second[1:], padding]
+    response = httpx2.Response(200, headers=headers, content=iter(chunks))
     assert response.read() == b"hello world"
 
 
@@ -153,13 +157,20 @@ def test_gzip_many_empty_members() -> None:
 def test_zlib_trailing_garbage_raises_decoding_error(encoding: bytes, wbits: int, same_chunk: bool) -> None:
     compressor = zlib.compressobj(9, zlib.DEFLATED, wbits)
     compressed = compressor.compress(b"hello") + compressor.flush()
-    trailer = b"\x00" * 1024
+    trailer = b"\x00invalid"
 
     chunks = [compressed + trailer] if same_chunk else [compressed, trailer]
     response = httpx2.Response(200, headers=[(b"Content-Encoding", encoding)], content=iter([*chunks, b"unread"]))
     with pytest.raises(httpx2.DecodingError):
         response.read()
     assert response.num_bytes_downloaded == len(compressed) + len(trailer)
+
+
+@pytest.mark.parametrize("wbits", [zlib.MAX_WBITS, -zlib.MAX_WBITS])
+def test_deflate_rejects_zero_padding(wbits: int) -> None:
+    content = zlib.compress(b"hello", wbits=wbits) + b"\x00"
+    with pytest.raises(httpx2.DecodingError):
+        httpx2.Response(200, headers={"Content-Encoding": "deflate"}, content=content)
 
 
 def test_brotli() -> None:

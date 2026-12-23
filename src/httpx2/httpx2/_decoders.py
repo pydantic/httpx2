@@ -132,27 +132,29 @@ class GZipDecoder(ContentDecoder):
         chunk: bytes | memoryview = data
         remaining: memoryview | None = None
         try:
-            while True:
+            while chunk or remaining:
+                if not chunk and remaining:
+                    chunk = remaining[:MAX_GZIP_MEMBER_CHUNK_SIZE]
+                    remaining = remaining[MAX_GZIP_MEMBER_CHUNK_SIZE:]
+
                 if self.decompressor.eof:
+                    # Accept zero padding after complete members, as gzip.decompress() does.
+                    if chunk[0] == 0:
+                        chunk = bytes(chunk).lstrip(b"\x00")
+                        continue
                     self.decompressor = zlib.decompressobj(GZIP_WBITS)
 
-                decoded = self.decompressor.decompress(chunk, MAX_DECODE_CHUNK_SIZE)
-                if decoded:
+                while decoded := self.decompressor.decompress(chunk, MAX_DECODE_CHUNK_SIZE):
                     yield decoded
-                    if not self.decompressor.eof:
-                        chunk = self.decompressor.unconsumed_tail
-                        continue
+                    if self.decompressor.eof:
+                        break
+                    chunk = self.decompressor.unconsumed_tail
 
                 # Limit how much zlib copies into unused_data at each member boundary.
                 chunk = self.decompressor.unused_data
-                if chunk:
-                    if len(chunk) <= MAX_GZIP_MEMBER_CHUNK_SIZE:
-                        continue
+                if len(chunk) > MAX_GZIP_MEMBER_CHUNK_SIZE:
                     remaining = memoryview(chunk)
-                if not remaining:
-                    return
-                chunk = remaining[:MAX_GZIP_MEMBER_CHUNK_SIZE]
-                remaining = remaining[MAX_GZIP_MEMBER_CHUNK_SIZE:]
+                    chunk = b""
         except zlib.error as exc:
             raise DecodingError(str(exc)) from exc
 
