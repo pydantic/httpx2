@@ -155,16 +155,11 @@ def test_zlib_trailing_garbage_raises_decoding_error(encoding: bytes, wbits: int
     compressed = compressor.compress(b"hello") + compressor.flush()
     trailer = b"\x00" * 1024
 
-    def raw() -> Iterator[bytes]:
-        if same_chunk:
-            yield compressed + trailer
-        else:
-            yield compressed
-            yield trailer
-
-    response = httpx2.Response(200, headers=[(b"Content-Encoding", encoding)], content=raw())
+    chunks = [compressed + trailer] if same_chunk else [compressed, trailer]
+    response = httpx2.Response(200, headers=[(b"Content-Encoding", encoding)], content=iter([*chunks, b"unread"]))
     with pytest.raises(httpx2.DecodingError):
-        list(response.iter_bytes())
+        response.read()
+    assert response.num_bytes_downloaded == len(compressed) + len(trailer)
 
 
 def test_brotli() -> None:
@@ -309,6 +304,12 @@ def test_multi() -> None:
         content=compressed_body,
     )
     assert response.content == body
+
+
+def test_multi_gzip_deflate() -> None:
+    compressed = zlib.compress(gzip.compress(b"hello ") + gzip.compress(b"world"))
+    response = httpx2.Response(200, headers={"Content-Encoding": "gzip, deflate"}, content=compressed)
+    assert response.content == b"hello world"
 
 
 def test_multi_with_identity() -> None:
