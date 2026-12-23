@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## Unreleased
+
+### Changed
+
+* Use `default_encoding` to decode text when the server declares UTF-7. `response.charset_encoding` still reports the declared charset. To decode a trusted response as UTF-7, set `response.encoding = "utf-7"` before reading the text.
+
 ## 2.18.1 (December 7th, 2026)
 
 No changes since `2.18.0`. Version bumped to stay in lockstep with `httpcore2`.
