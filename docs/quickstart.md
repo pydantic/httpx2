@@ -98,8 +98,11 @@ The response content can also be accessed as bytes, for non-text responses:
 b'<!doctype html>\n<html>\n<head>\n<title>Example Domain</title>...'
 ```
 
-Any `gzip` and `deflate` HTTP response encodings will automatically
-be decoded for you. If `brotlipy` is installed, then the `brotli` response
+HTTPX automatically decodes `gzip` and `deflate` responses. It accepts zero
+padding between or after complete `gzip` members. If a `gzip` or `deflate`
+stream ends prematurely, you'll get an `httpx2.DecodingError`.
+
+If `brotlipy` is installed, then the `brotli` response
 encoding will be supported. The `zstd` response encoding is supported
 on Python 3.14+ via the stdlib [`compression.zstd`][] module when it is
 available; on Python 3.13 and below it requires the `backports.zstd` package.
