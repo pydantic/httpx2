@@ -63,8 +63,11 @@ class ZlibDecompressor:
     def __init__(self, wbits: int = zlib.MAX_WBITS) -> None:
         self.wbits = wbits
         self.decompressor = zlib.decompressobj(wbits)
+        self.seen_data = False
 
     def decompress(self, data: bytes) -> Iterator[bytes]:
+        if data:
+            self.seen_data = True
         if not self.decompressor.eof:
             yield from self._decompress(data)
             data = self.decompressor.unused_data
@@ -92,6 +95,8 @@ class ZlibDecompressor:
             decompressed = self.decompressor.decompress(self.decompressor.unconsumed_tail, MAX_DECODE_CHUNK_SIZE)
 
     def flush(self) -> bytes:
+        if self.wbits == GZIP_WBITS and self.seen_data and not self.decompressor.eof:
+            raise DecodingError("Gzip data is incomplete")
         return self.decompressor.flush()
 
 

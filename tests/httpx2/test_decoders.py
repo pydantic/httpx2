@@ -127,6 +127,13 @@ def test_gzip_multimember() -> None:
     assert response.read() == b"hello world"
 
 
+@pytest.mark.parametrize("prefix", [b"", gzip.compress(b"first")], ids=["single", "concatenated"])
+def test_gzip_truncated_member(prefix: bytes) -> None:
+    compressed = prefix + gzip.compress(b"last")[:-1]
+    with pytest.raises(httpx2.DecodingError, match="Gzip data is incomplete"):
+        httpx2.Response(200, headers={"Content-Encoding": "gzip"}, content=compressed)
+
+
 def test_gzip_many_empty_members() -> None:
     body = b"x" * 4096
     compressed = gzip.compress(b"") * 1000 + gzip.compress(body, compresslevel=0) + gzip.compress(b"end")
