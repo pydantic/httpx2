@@ -12,7 +12,7 @@ import itertools
 import sys
 import zlib
 from collections.abc import Callable, Iterator, Sequence
-from typing import TYPE_CHECKING, ClassVar, Protocol
+from typing import TYPE_CHECKING, ClassVar
 
 from ._exceptions import DecodingError
 
@@ -51,15 +51,7 @@ else:  # pragma: no cover
 
 
 MAX_DECODE_CHUNK_SIZE = 2**20  # 1 MiB
-
-
-class Decompressor(Protocol):
-    @property
-    def unconsumed_tail(self) -> bytes: ...
-
-    def decompress(self, data: bytes, max_length: int) -> bytes: ...
-
-    def flush(self) -> bytes: ...
+GZIP_WBITS = zlib.MAX_WBITS | 16
 
 
 class ZlibDecompressor:
@@ -68,16 +60,43 @@ class ZlibDecompressor:
     input cannot inflate to an unbounded buffer in a single call.
     """
 
-    def __init__(self, decompressor: Decompressor) -> None:
-        self.decompressor = decompressor
+    def __init__(self, wbits: int = zlib.MAX_WBITS) -> None:
+        self.wbits = wbits
+        self.decompressor = zlib.decompressobj(wbits)
+        self.seen_data = False
 
     def decompress(self, data: bytes) -> Iterator[bytes]:
-        decompressed = self.decompressor.decompress(data, MAX_DECODE_CHUNK_SIZE)
-        while decompressed:
-            yield decompressed
-            decompressed = self.decompressor.decompress(self.decompressor.unconsumed_tail, MAX_DECODE_CHUNK_SIZE)
+        if not data:
+            return
+        self.seen_data = True
+        chunk: bytes | memoryview = data
+        remaining: memoryview | None = None
+        while True:
+            if self.decompressor.eof:
+                if self.wbits != GZIP_WBITS:
+                    raise DecodingError("Trailing data after end of deflate stream.")
+                self.decompressor = zlib.decompressobj(GZIP_WBITS)
+
+            decompressed = self.decompressor.decompress(chunk, MAX_DECODE_CHUNK_SIZE)
+            while decompressed:
+                yield decompressed
+                if self.decompressor.eof:
+                    break
+                decompressed = self.decompressor.decompress(self.decompressor.unconsumed_tail, MAX_DECODE_CHUNK_SIZE)
+
+            # zlib copies the entire remainder into unused_data at each member boundary.
+            chunk = self.decompressor.unused_data
+            if chunk:
+                if len(chunk) <= 1024:
+                    continue
+                remaining = memoryview(chunk)
+            if not remaining:
+                return
+            chunk, remaining = remaining[:1024], remaining[1024:]
 
     def flush(self) -> bytes:
+        if self.wbits == GZIP_WBITS and self.seen_data and not self.decompressor.eof:
+            raise DecodingError("Gzip data is incomplete")
         return self.decompressor.flush()
 
 
@@ -110,7 +129,7 @@ class DeflateDecoder(ContentDecoder):
 
     def __init__(self) -> None:
         self.first_attempt = True
-        self.decompressor = ZlibDecompressor(zlib.decompressobj())
+        self.decompressor = ZlibDecompressor()
 
     def decode(self, data: bytes) -> Iterator[bytes]:
         was_first_attempt = self.first_attempt
@@ -119,7 +138,7 @@ class DeflateDecoder(ContentDecoder):
             yield from self.decompressor.decompress(data)
         except zlib.error as exc:
             if was_first_attempt:
-                self.decompressor = ZlibDecompressor(zlib.decompressobj(-zlib.MAX_WBITS))
+                self.decompressor = ZlibDecompressor(-zlib.MAX_WBITS)
                 yield from self.decode(data)
             else:
                 raise DecodingError(str(exc)) from exc
@@ -139,7 +158,7 @@ class GZipDecoder(ContentDecoder):
     """
 
     def __init__(self) -> None:
-        self.decompressor = ZlibDecompressor(zlib.decompressobj(zlib.MAX_WBITS | 16))
+        self.decompressor = ZlibDecompressor(GZIP_WBITS)
 
     def decode(self, data: bytes) -> Iterator[bytes]:
         try:

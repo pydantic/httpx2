@@ -88,7 +88,22 @@ def test_bench_gzip_decode(benchmark: BenchmarkFixture) -> None:
         decoder = GZipDecoder()
         return b"".join(decoder.decode(GZIP_BODY)) + b"".join(decoder.flush())
 
-    benchmark(decode)
+    assert benchmark(decode) == MEDIUM_JSON_BODY
+
+
+@pytest.mark.parametrize("member_size", [len(MEDIUM_JSON_BODY), 1024], ids=["single", "multiple"])
+def test_bench_gzip_stream_json(benchmark: BenchmarkFixture, member_size: int) -> None:
+    compressed = b"".join(
+        gzip.compress(MEDIUM_JSON_BODY[start : start + member_size], mtime=0)
+        for start in range(0, len(MEDIUM_JSON_BODY), member_size)
+    )
+    chunks = [compressed[start : start + 512] for start in range(0, len(compressed), 512)]
+
+    def decode() -> bytes:
+        response = httpx2.Response(200, headers={"Content-Encoding": "gzip"}, content=iter(chunks))
+        return response.read()
+
+    assert benchmark(decode) == MEDIUM_JSON_BODY
 
 
 @pytest.mark.parametrize("empty_members", [100, 1000])
