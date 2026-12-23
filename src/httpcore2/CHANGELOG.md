@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## 2.18.2 (December 23rd, 2026)
+
+### Fixed
+
+* Close the underlying connection when a TLS handshake is cancelled on the AnyIO or Trio backend.
+  ([#1436](https://github.com/pydantic/httpx2/pull/1436))
+* Preserve an explicit port `0` in `URL.origin` instead of replacing it with the scheme's default port.
+  ([#1431](https://github.com/pydantic/httpx2/pull/1431))
+
 ## 2.18.1 (December 7th, 2026)
 
 ### Fixed
