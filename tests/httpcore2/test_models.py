@@ -49,6 +49,11 @@ def test_url_origin_socks5() -> None:
     assert str(origin) == "socks5h://127.0.0.1:1080"
 
 
+def test_url_origin_keeps_port_zero() -> None:
+    url = httpcore2.URL("http://www.example.com:0/")
+    assert url.origin == httpcore2.Origin(scheme=b"http", host=b"www.example.com", port=0)
+
+
 # Request
 
 
