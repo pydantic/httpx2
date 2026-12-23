@@ -66,33 +66,33 @@ class ZlibDecompressor:
         self.seen_data = False
 
     def decompress(self, data: bytes) -> Iterator[bytes]:
-        if data:
-            self.seen_data = True
-        if not self.decompressor.eof:
-            yield from self._decompress(data)
-            data = self.decompressor.unused_data
         if not data:
             return
-        if self.wbits != GZIP_WBITS:
-            raise DecodingError("Trailing data after end of deflate stream.")
-
-        # zlib copies the entire remainder into unused_data at each member boundary.
-        view = memoryview(data)
-        for start in range(0, len(view), 1024):
-            chunk: bytes | memoryview = view[start : start + 1024]
-            while chunk:
-                if self.decompressor.eof:
-                    self.decompressor = zlib.decompressobj(GZIP_WBITS)
-                yield from self._decompress(chunk)
-                chunk = self.decompressor.unused_data
-
-    def _decompress(self, data: bytes | memoryview) -> Iterator[bytes]:
-        decompressed = self.decompressor.decompress(data, MAX_DECODE_CHUNK_SIZE)
-        while decompressed:
-            yield decompressed
+        self.seen_data = True
+        chunk: bytes | memoryview = data
+        remaining: memoryview | None = None
+        while True:
             if self.decompressor.eof:
+                if self.wbits != GZIP_WBITS:
+                    raise DecodingError("Trailing data after end of deflate stream.")
+                self.decompressor = zlib.decompressobj(GZIP_WBITS)
+
+            decompressed = self.decompressor.decompress(chunk, MAX_DECODE_CHUNK_SIZE)
+            while decompressed:
+                yield decompressed
+                if self.decompressor.eof:
+                    break
+                decompressed = self.decompressor.decompress(self.decompressor.unconsumed_tail, MAX_DECODE_CHUNK_SIZE)
+
+            # zlib copies the entire remainder into unused_data at each member boundary.
+            chunk = self.decompressor.unused_data
+            if chunk:
+                if len(chunk) <= 1024:
+                    continue
+                remaining = memoryview(chunk)
+            if not remaining:
                 return
-            decompressed = self.decompressor.decompress(self.decompressor.unconsumed_tail, MAX_DECODE_CHUNK_SIZE)
+            chunk, remaining = remaining[:1024], remaining[1024:]
 
     def flush(self) -> bytes:
         if self.wbits == GZIP_WBITS and self.seen_data and not self.decompressor.eof:
