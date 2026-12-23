@@ -99,8 +99,7 @@ b'<!doctype html>\n<html>\n<head>\n<title>Example Domain</title>...'
 ```
 
 HTTPX automatically decodes `gzip` and `deflate` responses. It accepts zero
-padding between or after complete `gzip` members. If a `gzip` or `deflate`
-stream ends prematurely, you'll get an `httpx2.DecodingError`.
+padding between or after complete `gzip` members.
 
 If `brotlipy` is installed, then the `brotli` response
 encoding will be supported. The `zstd` response encoding is supported

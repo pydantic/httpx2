@@ -83,14 +83,12 @@ class DeflateDecoder(ContentDecoder):
     """
 
     def __init__(self) -> None:
+        self.first_attempt = True
         self.decompressor = zlib.decompressobj()
-        self.seen_data = False
 
     def decode(self, data: bytes) -> Iterator[bytes]:
-        if not data:
-            return
-        first_attempt = not self.seen_data
-        self.seen_data = True
+        was_first_attempt = self.first_attempt
+        self.first_attempt = False
         try:
             if not self.decompressor.eof:
                 chunk = data
@@ -103,15 +101,13 @@ class DeflateDecoder(ContentDecoder):
             if data:
                 raise DecodingError("Trailing data after end of deflate stream.")
         except zlib.error as exc:
-            if first_attempt:
+            if was_first_attempt:
                 self.decompressor = zlib.decompressobj(-zlib.MAX_WBITS)
                 yield from self.decode(data)
             else:
                 raise DecodingError(str(exc)) from exc
 
     def flush(self) -> Iterator[bytes]:
-        if self.seen_data and not self.decompressor.eof:
-            raise DecodingError("Deflate data is incomplete")
         try:
             yield self.decompressor.flush()
         except zlib.error as exc:  # pragma: no cover

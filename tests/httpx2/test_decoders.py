@@ -56,13 +56,6 @@ def test_zlib() -> None:
     assert response.content == body
 
 
-@pytest.mark.parametrize("wbits", [zlib.MAX_WBITS, -zlib.MAX_WBITS], ids=["zlib", "raw"])
-def test_deflate_truncated(wbits: int) -> None:
-    compressed = zlib.compress(b"hello", wbits=wbits)[:-1]
-    with pytest.raises(httpx2.DecodingError, match="Deflate data is incomplete"):
-        httpx2.Response(200, headers={"Content-Encoding": "deflate"}, content=compressed)
-
-
 @pytest.mark.anyio
 async def test_deflate_stream_with_leading_empty_chunk() -> None:
     body = b"test 123"
@@ -158,7 +151,7 @@ def test_gzip_many_empty_members() -> None:
 def test_zlib_trailing_garbage_raises_decoding_error(encoding: bytes, wbits: int, same_chunk: bool) -> None:
     compressor = zlib.compressobj(9, zlib.DEFLATED, wbits)
     compressed = compressor.compress(b"hello") + compressor.flush()
-    trailer = b"\x00invalid" if encoding == b"gzip" else b"\x00"
+    trailer = b"\x00invalid" if encoding == b"gzip" else b"\x00" * 1024
 
     chunks = [compressed + trailer] if same_chunk else [compressed, trailer]
     response = httpx2.Response(200, headers=[(b"Content-Encoding", encoding)], content=iter([*chunks, b"unread"]))
