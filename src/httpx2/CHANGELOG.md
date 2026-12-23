@@ -4,11 +4,25 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## Unreleased
+## 2.18.2 (December 23rd, 2026)
 
 ### Changed
 
 * Use `default_encoding` to decode text when the server declares UTF-7. `response.charset_encoding` still reports the declared charset. To decode a trusted response as UTF-7, set `response.encoding = "utf-7"` before reading the text.
+  ([#1435](https://github.com/pydantic/httpx2/pull/1435))
+* Raise `DecodingError` for truncated gzip members and invalid trailing data after gzip or deflate streams. Zero padding between or after complete gzip members is still accepted.
+  ([#1428](https://github.com/pydantic/httpx2/pull/1428), [#1433](https://github.com/pydantic/httpx2/pull/1433))
+
+### Fixed
+
+* Decode all members of a concatenated gzip response instead of returning only the first. Avoid buffering and repeatedly copying trailing data when streaming gzip and deflate responses.
+  ([#1428](https://github.com/pydantic/httpx2/pull/1428), [#1430](https://github.com/pydantic/httpx2/pull/1430))
+* Stop `DigestAuth` from resending the original request when a redirect leads to an authentication challenge from another origin.
+  ([#1434](https://github.com/pydantic/httpx2/pull/1434))
+* Honor `queue_size` when buffering incoming messages in `AsyncWebSocketSession`.
+  ([#1423](https://github.com/pydantic/httpx2/pull/1423))
+* Preserve non-ASCII path and header bytes in `WSGITransport` by using the Latin-1 mapping required by PEP 3333.
+  ([#1321](https://github.com/pydantic/httpx2/pull/1321))
 
 ## 2.18.1 (December 7th, 2026)
 
