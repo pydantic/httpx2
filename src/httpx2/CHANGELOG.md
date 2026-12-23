@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## Unreleased
+
+### Changed
+
+* Ignore UTF-7 in response `Content-Type` headers and use `default_encoding` instead. To read a trusted UTF-7 response, set `response.encoding = "utf-7"` before reading the text.
+
 ## 2.18.1 (December 7th, 2026)
 
 No changes since `2.18.0`. Version bumped to stay in lockstep with `httpcore2`.

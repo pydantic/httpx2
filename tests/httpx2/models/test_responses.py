@@ -186,11 +186,9 @@ def test_response_default_to_utf8_encoding() -> None:
     assert response.encoding == "utf-8"
 
 
-def test_response_fallback_to_utf8_encoding() -> None:
-    """
-    Fallback to utf-8 if we get an invalid charset in the Content-Type header.
-    """
-    headers = {"Content-Type": "text-plain; charset=invalid-codec-name"}
+@pytest.mark.parametrize("charset", ["invalid-codec-name", "utf-7", "utf7", "unicode-1-1-utf-7"])
+def test_response_fallback_to_utf8_encoding(charset: str) -> None:
+    headers = {"Content-Type": f"text/plain; charset={charset}"}
     content = "おはようございます。".encode()
     response = httpx2.Response(
         200,
@@ -199,6 +197,19 @@ def test_response_fallback_to_utf8_encoding() -> None:
     )
     assert response.text == "おはようございます。"
     assert response.encoding == "utf-8"
+
+
+def test_response_utf7_charset_uses_default_encoding() -> None:
+    headers = {"Content-Type": "text/plain; charset=utf-7"}
+    response = httpx2.Response(200, headers=headers, content=b"\xff", default_encoding="latin-1")
+    assert response.charset_encoding == "utf-7"
+    assert response.text == "ÿ"
+
+
+def test_response_explicit_utf7_encoding() -> None:
+    response = httpx2.Response(200, content="£".encode("utf-7"))
+    response.encoding = "utf-7"
+    assert response.text == "£"
 
 
 def test_response_no_charset_with_ascii_content() -> None:
@@ -679,6 +690,14 @@ async def test_aiter_lines() -> None:
 
     content = [line async for line in response.aiter_lines()]
     assert content == ["Hello,", "world!"]
+
+
+def test_iter_lines_ignores_utf7_charset() -> None:
+    headers = {"Content-Type": "text/plain; charset=utf-7"}
+    response = httpx2.Response(200, headers=headers, content=iter([b"+-", b"\n"]), default_encoding=autodetect)
+    with pytest.raises(httpx2.DecodingError, match="1 character limit"):
+        list(response.iter_lines(max_line_length=1))
+    assert response.num_bytes_downloaded == 2
 
 
 def test_iter_lines_rejects_unterminated_line_over_limit() -> None:
