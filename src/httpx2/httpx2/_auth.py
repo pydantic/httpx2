@@ -204,7 +204,7 @@ class DigestAuth(Auth):
             # header, then we don't need to build an authenticated request.
             return
 
-        if response.request.url.origin != request.url.origin:
+        if response._request is not None and response._request.url.origin != request.url.origin:
             # A redirect led to another origin: retrying `request` would not answer this challenge.
             return
 
