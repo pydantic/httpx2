@@ -204,6 +204,10 @@ class DigestAuth(Auth):
             # header, then we don't need to build an authenticated request.
             return
 
+        if response.request.url.origin != request.url.origin:
+            # A redirect led to another origin: retrying `request` would not answer this challenge.
+            return
+
         self._last_challenge = self._parse_challenge(request, response, auth_header)
         self._nonce_count = 1
 
