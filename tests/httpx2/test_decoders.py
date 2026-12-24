@@ -145,6 +145,13 @@ def test_gzip_many_empty_members() -> None:
     assert response.content == body + b"end"
 
 
+def test_zstd_many_empty_frames() -> None:
+    body = b"x" * 4096
+    compressed = zstd.compress(b"") * 50000 + zstd.compress(body) + zstd.compress(b"end")
+    response = httpx2.Response(200, headers={"Content-Encoding": "zstd"}, content=compressed)
+    assert response.content == body + b"end"
+
+
 @pytest.mark.parametrize(
     ("encoding", "wbits"),
     [
