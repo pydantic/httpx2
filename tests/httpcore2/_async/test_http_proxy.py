@@ -109,6 +109,53 @@ async def test_proxy_tunneling() -> None:
         assert not proxy.connections[0].can_handle_request(Origin(b"https", b"other.com", 443))
 
 
+@pytest.mark.anyio
+async def test_proxy_forwarding_to_ipv6_host() -> None:
+    """
+    The absolute-form request target is a URI, so the address is bracketed.
+    """
+    events: dict[str, dict[str, Any]] = {}
+
+    async def trace(name: str, info: dict[str, Any]) -> None:
+        events[name] = info
+
+    network_backend = AsyncMockBackend([b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"])
+    async with AsyncConnectionPool(proxy=Proxy("http://localhost:8080"), network_backend=network_backend) as pool:
+        await pool.request("GET", "http://[::1]:1234/", extensions={"trace": trace})
+
+    request = events["http11.send_request_headers.started"]["request"]
+    assert request.url.target == b"http://[::1]:1234/"
+    assert (b"Host", b"[::1]:1234") in request.headers
+
+
+@pytest.mark.anyio
+async def test_proxy_tunneling_to_ipv6_host() -> None:
+    """
+    The CONNECT target is in authority-form, so the address is bracketed.
+    """
+    events: dict[str, list[dict[str, Any]]] = {}
+
+    async def trace(name: str, info: dict[str, Any]) -> None:
+        events.setdefault(name, []).append(info)
+
+    network_backend = AsyncMockBackend(
+        [
+            b"HTTP/1.1 200 Connection established\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+        ]
+    )
+    async with AsyncConnectionPool(proxy=Proxy("http://localhost:8080"), network_backend=network_backend) as pool:
+        await pool.request("GET", "https://[::1]:8443/", extensions={"trace": trace})
+
+    requests = [info["request"] for info in events["http11.send_request_headers.started"]]
+    assert [(request.method, request.url.target) for request in requests] == [
+        (b"CONNECT", b"[::1]:8443"),
+        (b"GET", b"/"),
+    ]
+    for request in requests:
+        assert (b"Host", b"[::1]:8443") in request.headers
+
+
 # We need to adapt the mock backend here slightly in order to deal
 # with the proxy case. We do not want the initial connection to the proxy
 # to indicate an HTTP/2 connection, but we do want it to indicate HTTP/2
