@@ -52,6 +52,7 @@ else:  # pragma: no cover
 
 MAX_DECODE_CHUNK_SIZE = 2**20  # 1 MiB
 MAX_GZIP_MEMBER_CHUNK_SIZE = 1024  # 1 KiB
+MAX_ZSTD_FRAME_CHUNK_SIZE = 1024  # 1 KiB
 GZIP_WBITS = zlib.MAX_WBITS | 16
 
 
@@ -245,21 +246,29 @@ class ZStandardDecoder(ContentDecoder):
         if not data:
             return
         self.seen_data = True
+        chunk: bytes | memoryview = data
+        remaining: memoryview | None = None
         try:
-            if self.decompressor.eof:
-                data = self.decompressor.unused_data + data
-                self.decompressor = ZstdDecompressor()
-            while True:
-                decompressed = self.decompressor.decompress(data, MAX_DECODE_CHUNK_SIZE)
+            while chunk or remaining:
+                if not chunk and remaining:
+                    chunk = remaining[:MAX_ZSTD_FRAME_CHUNK_SIZE]
+                    remaining = remaining[MAX_ZSTD_FRAME_CHUNK_SIZE:]
+
+                if self.decompressor.eof:
+                    self.decompressor = ZstdDecompressor()
+
+                decompressed = self.decompressor.decompress(chunk, MAX_DECODE_CHUNK_SIZE)
                 while decompressed:
                     yield decompressed
                     if self.decompressor.needs_input or self.decompressor.eof:
                         break
                     decompressed = self.decompressor.decompress(b"", MAX_DECODE_CHUNK_SIZE)
-                if not (self.decompressor.eof and self.decompressor.unused_data):
-                    break
-                data = self.decompressor.unused_data
-                self.decompressor = ZstdDecompressor()
+
+                # Limit how much the decompressor copies into unused_data at each frame boundary.
+                chunk = self.decompressor.unused_data
+                if len(chunk) > MAX_ZSTD_FRAME_CHUNK_SIZE:
+                    remaining = memoryview(chunk)
+                    chunk = b""
         except ZstdError as exc:
             raise DecodingError(str(exc)) from exc
 

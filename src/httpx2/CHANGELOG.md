@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## Unreleased
+
+### Fixed
+
+* Avoid repeatedly copying trailing data when decoding multi-frame Zstandard responses.
+  ([#1438](https://github.com/pydantic/httpx2/pull/1438))
+
 ## 2.18.2 (December 23rd, 2026)
 
 ### Changed
