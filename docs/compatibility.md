@@ -67,6 +67,12 @@ while request is not None:
     request = response.next_request
 ```
 
+!!! note "Client-level `auth=` is re-applied on `client.send()`"
+    Unlike `requests`, `client.send()` applies client-level `auth=` on each call.
+    If you configure `Client(auth=...)`, pass `auth=None` when sending
+    `response.next_request` or use `follow_redirects=True` so credentials stripped
+    on cross-origin redirects are not re-applied on later hops.
+
 ## Request Content
 
 For uploading raw text or binary content we prefer to use a `content` parameter,
@@ -201,7 +207,8 @@ Besides, `httpx2.Request()` does not support the `auth`, `timeout`, `follow_redi
 
 ## Mocking
 
-If you need to mock HTTPX2 requests in your tests, see [httpx2-pytest](third_party_packages.md#httpx2-pytest)
+If you need to mock HTTPX2 requests in your tests, see [httpx2-pytest](third_party_packages.md#httpx2-pytest),
+[httpx2-respx](third_party_packages.md#httpx2-respx)
 or [pytest-HTTPX2](third_party_packages.md#pytest-httpx2).
 
 ## Networking layer

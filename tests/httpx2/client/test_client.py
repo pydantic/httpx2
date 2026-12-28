@@ -324,6 +324,25 @@ def hello_world(request: httpx2.Request) -> httpx2.Response:
     return httpx2.Response(200, text="Hello, world!")
 
 
+def test_elapsed_is_set_for_a_preloaded_response() -> None:
+    with httpx2.Client(transport=httpx2.MockTransport(hello_world)) as client:
+        response = client.get("http://example.com")
+
+    assert response.elapsed >= timedelta(0)
+
+
+def test_elapsed_set_by_the_transport_is_kept() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        response = httpx2.Response(200)
+        response.elapsed = timedelta(seconds=3)
+        return response
+
+    with httpx2.Client(transport=httpx2.MockTransport(handler)) as client:
+        response = client.get("http://example.com")
+
+    assert response.elapsed == timedelta(seconds=3)
+
+
 def test_client_closed_state_using_implicit_open() -> None:
     client = httpx2.Client(transport=httpx2.MockTransport(hello_world))
 

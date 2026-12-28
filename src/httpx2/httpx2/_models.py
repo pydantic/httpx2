@@ -26,6 +26,7 @@ from typing import Any, Self, TypeVar, overload
 from ._content import ByteStream, UnattachedStream, encode_request, encode_response
 from ._cookies import MAX_PATH_LENGTH, IndexedCookieJar
 from ._decoders import (
+    DEFAULT_MAX_LINE_LENGTH,
     ByteChunker,
     ContentDecoder,
     IdentityDecoder,
@@ -36,6 +37,7 @@ from ._decoders import (
 )
 from ._exceptions import (
     CookieConflict,
+    DecodingError,
     HTTPStatusError,
     RequestNotRead,
     ResponseNotRead,
@@ -59,7 +61,7 @@ from ._types import (
     ResponseExtensions,
     SyncByteStream,
 )
-from ._urls import URL
+from ._urls import URL, host_header
 from ._utils import to_bytes_or_str, to_str
 
 __all__ = ["Cookies", "Headers", "Request", "Response"]
@@ -69,15 +71,13 @@ SENSITIVE_HEADERS = {"authorization", "proxy-authorization"}
 _T = TypeVar("_T")
 
 
-def _is_known_encoding(encoding: str) -> bool:
-    """
-    Return `True` if `encoding` is a known codec.
-    """
+def _is_supported_charset(encoding: str) -> bool:
     try:
-        codecs.lookup(encoding)
+        # Use the canonical name so aliases resolve too. UTF-7 requires explicit
+        # opt-in; `punycode` and `idna` are hostname encodings, not text charsets.
+        return codecs.lookup(encoding).name not in ("utf-7", "punycode", "idna")
     except LookupError:
         return False
-    return True
 
 
 def _normalize_header_key(key: str | bytes, encoding: str | None = None) -> bytes:
@@ -166,15 +166,14 @@ class Headers(MutableMapping[str, str]):
 
         if isinstance(headers, Headers):
             self._list = list(headers._list)
-        elif isinstance(headers, Mapping):
-            for k, v in headers.items():
-                bytes_key = _normalize_header_key(k, encoding)
-                bytes_value = _normalize_header_value(v, encoding)
-                self._list.append((bytes_key, bytes_key.lower(), bytes_value))
         elif headers is not None:
-            for k, v in headers:
+            for k, v in headers.items() if isinstance(headers, Mapping) else headers:
                 bytes_key = _normalize_header_key(k, encoding)
-                bytes_value = _normalize_header_value(v, encoding)
+                try:
+                    bytes_value = _normalize_header_value(v, encoding)
+                except UnicodeEncodeError as exc:
+                    exc.reason += f" (header {k!r})"
+                    raise
                 self._list.append((bytes_key, bytes_key.lower(), bytes_value))
 
         self._encoding = encoding
@@ -481,7 +480,7 @@ class Request:
         has_content_length = "Content-Length" in self.headers or "Transfer-Encoding" in self.headers
 
         if not has_host and self.url.host:
-            auto_headers.append((b"Host", self.url.netloc))
+            auto_headers.append((b"Host", host_header(self.url)))
         if not has_content_length and self.method in ("POST", "PUT", "PATCH", "QUERY"):
             auto_headers.append((b"Content-Length", b"0"))
 
@@ -678,14 +677,17 @@ class Response:
         The priority for determining this is given by...
 
         * `.encoding = <>` has been set explicitly.
-        * The encoding as specified by the charset parameter in the Content-Type header.
+        * The charset in the Content-Type header, if supported.
         * The encoding as determined by `default_encoding`, which may either be
           a string like "utf-8" indicating the encoding to use, or may be a callable
           which enables charset autodetection.
         """
         if not hasattr(self, "_encoding"):
             encoding = self.charset_encoding
-            if encoding is None or not _is_known_encoding(encoding):
+            if encoding is not None and not _is_supported_charset(encoding):
+                encoding = None
+
+            if encoding is None:
                 if isinstance(self.default_encoding, str):
                     encoding = self.default_encoding
                 elif hasattr(self, "_content"):
@@ -932,8 +934,8 @@ class Response:
             for chunk in chunker.flush():
                 yield chunk
 
-    def iter_lines(self) -> Iterator[str]:
-        decoder = LineDecoder()
+    def iter_lines(self, max_line_length: int | None = DEFAULT_MAX_LINE_LENGTH) -> Iterator[str]:
+        decoder = LineDecoder(max_line_length)
         with request_context(request=self._request):
             for text in self.iter_text():
                 for line in decoder.decode(text):
@@ -1053,13 +1055,24 @@ class Response:
             for chunk in chunker.flush():
                 yield chunk
 
-    async def aiter_lines(self) -> AsyncIterator[str]:
-        decoder = LineDecoder()
+    async def aiter_lines(self, max_line_length: int | None = DEFAULT_MAX_LINE_LENGTH) -> AsyncIterator[str]:
+        text_decoder = TextDecoder(encoding=self.encoding or "utf-8")
+        line_decoder = LineDecoder(max_line_length)
+        byte_stream = self.aiter_bytes()
         with request_context(request=self._request):
-            async for text in self.aiter_text():
-                for line in decoder.decode(text):
-                    yield line
-            for line in decoder.flush():
+            try:
+                async for byte_content in byte_stream:
+                    text = text_decoder.decode(byte_content)
+                    for line in line_decoder.decode(text):
+                        yield line
+                text = text_decoder.flush()
+                for line in line_decoder.decode(text):
+                    yield line  # pragma: no cover
+            except DecodingError:
+                if isinstance(byte_stream, AsyncGenerator):
+                    await byte_stream.aclose()
+                raise
+            for line in line_decoder.flush():
                 yield line
 
     async def aiter_raw(self, chunk_size: int | None = None) -> AsyncGenerator[bytes, None]:
@@ -1126,7 +1139,7 @@ class Cookies(MutableMapping[str, str]):
             for key, value in cookies:
                 self.set(key, value)
         elif isinstance(cookies, Cookies):
-            self.jar = IndexedCookieJar()
+            self.jar = IndexedCookieJar(policy=cookies.jar._policy)  # type: ignore[attr-defined]
             for cookie in cookies.jar:
                 self.jar.set_cookie(cookie)
         else:

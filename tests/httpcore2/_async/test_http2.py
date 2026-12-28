@@ -496,6 +496,42 @@ async def test_http2_remote_max_streams_update() -> None:
 
 
 @pytest.mark.anyio
+async def test_http2_remote_max_streams_omitted() -> None:
+    """
+    When the server's initial SETTINGS frame omits MAX_CONCURRENT_STREAMS,
+    concurrent streams should not remain serialized at 1.
+    """
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    stream = httpcore2.AsyncMockStream(
+        [
+            hyperframe.frame.SettingsFrame().serialize(),
+            hyperframe.frame.HeadersFrame(
+                stream_id=1,
+                data=hpack.Encoder().encode([(b":status", b"200")]),
+                flags=["END_HEADERS"],
+            ).serialize(),
+            hyperframe.frame.HeadersFrame(
+                stream_id=3,
+                data=hpack.Encoder().encode([(b":status", b"200")]),
+                flags=["END_HEADERS"],
+            ).serialize(),
+            hyperframe.frame.DataFrame(stream_id=1, data=b"response a", flags=["END_STREAM"]).serialize(),
+            hyperframe.frame.DataFrame(stream_id=3, data=b"response b", flags=["END_STREAM"]).serialize(),
+        ]
+    )
+
+    async with httpcore2.AsyncHTTP2Connection(origin=origin, stream=stream) as conn:
+        async with conn.stream("GET", "https://example.com/a") as response_a:
+            assert conn._max_streams == 100
+            async with conn.stream("GET", "https://example.com/b") as response_b:
+                assert response_a.status == response_b.status == 200
+                assert await response_a.aread() == b"response a"
+                assert await response_b.aread() == b"response b"
+
+        assert conn.is_idle()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("limits", [[1], [1, 2], [1, 100], [1, 2, 1]])
 async def test_http2_remote_max_streams_decrease_below_in_flight(limits: list[int]) -> None:
     origin = httpcore2.Origin(b"https", b"example.com", 443)

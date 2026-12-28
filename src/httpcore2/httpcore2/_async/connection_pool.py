@@ -130,6 +130,7 @@ class AsyncConnectionPool(AsyncRequestInterface):
                     keepalive_expiry=self._keepalive_expiry,
                     http1=self._http1,
                     http2=self._http2,
+                    retries=self._retries,
                     network_backend=self._network_backend,
                 )
             elif origin.scheme == b"http":
@@ -141,7 +142,11 @@ class AsyncConnectionPool(AsyncRequestInterface):
                     proxy_ssl_context=self._proxy.ssl_context,
                     remote_origin=origin,
                     keepalive_expiry=self._keepalive_expiry,
+                    retries=self._retries,
+                    local_address=self._local_address,
+                    uds=self._uds,
                     network_backend=self._network_backend,
+                    socket_options=self._socket_options,
                 )
             from .http_proxy import AsyncTunnelHTTPConnection
 
@@ -154,7 +159,11 @@ class AsyncConnectionPool(AsyncRequestInterface):
                 keepalive_expiry=self._keepalive_expiry,
                 http1=self._http1,
                 http2=self._http2,
+                retries=self._retries,
+                local_address=self._local_address,
+                uds=self._uds,
                 network_backend=self._network_backend,
+                socket_options=self._socket_options,
             )
 
         return AsyncHTTPConnection(
@@ -368,6 +377,8 @@ class AsyncConnectionPool(AsyncRequestInterface):
 
     async def _close_connections(self, closing: list[AsyncConnectionInterface]) -> None:
         # Close connections which have been removed from the pool.
+        if not closing:
+            return
         with AsyncShieldCancellation():
             for connection in closing:
                 await connection.aclose()
@@ -435,3 +446,6 @@ class PoolByteStream:
                 closing = self._pool._assign_requests_to_connections()
 
             await self._pool._close_connections(closing)
+
+
+AsyncConnectionPool.__module__ = "httpcore2"

@@ -368,6 +368,16 @@ Or stream the text, on a line-by-line basis...
 
 HTTPX will use universal line endings, normalising all cases to `\n`.
 
+A line is buffered until its line ending arrives. By default, `iter_lines()` caps a single line at 1,048,576 characters and raises `DecodingError` once a line exceeds the limit. Pass `max_line_length` to change the cap:
+
+```pycon
+>>> with httpx2.stream("GET", "https://www.example.com") as r:
+...     for line in r.iter_lines(max_line_length=8 * 1024 * 1024):
+...         print(line)
+```
+
+Set `max_line_length=None` to buffer lines without a limit.
+
 In some cases you might want to access the raw bytes on the response without applying any HTTP content decoding. In this case any content encoding that the web server has applied such as `gzip`, `deflate`, `brotli`, or `zstd` will
 not be automatically decoded.
 

@@ -275,7 +275,7 @@ class URL:
             b"socks5": 1080,
             b"socks5h": 1080,
         }[self.scheme]
-        return Origin(scheme=self.scheme, host=self.host, port=self.port or default_port)
+        return Origin(scheme=self.scheme, host=self.host, port=default_port if self.port is None else self.port)
 
     def __eq__(self, other: object) -> bool:
         return (
@@ -480,3 +480,10 @@ class Proxy:
             self.headers = [(b"Proxy-Authorization", authorization), *self.headers]
         else:
             self.auth = None
+
+
+Origin.__module__ = "httpcore2"
+URL.__module__ = "httpcore2"
+Request.__module__ = "httpcore2"
+Response.__module__ = "httpcore2"
+Proxy.__module__ = "httpcore2"
