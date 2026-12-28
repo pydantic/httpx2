@@ -1,5 +1,6 @@
 import ssl
-import typing
+from collections.abc import Iterable
+from typing import Any
 
 import hpack
 import hyperframe.frame
@@ -8,13 +9,17 @@ import pytest
 from httpcore2 import (
     SOCKET_OPTION,
     AsyncConnectionPool,
+    AsyncHTTPProxy,
     AsyncMockBackend,
     AsyncMockStream,
     AsyncNetworkStream,
+    ConnectError,
     Origin,
     Proxy,
     ProxyError,
 )
+
+from .test_connection import NeedsRetryBackend
 
 
 @pytest.mark.anyio
@@ -127,7 +132,7 @@ class HTTP1ThenHTTP2Backend(AsyncMockBackend):
         port: int,
         timeout: float | None = None,
         local_address: str | None = None,
-        socket_options: typing.Iterable[SOCKET_OPTION] | None = None,
+        socket_options: Iterable[SOCKET_OPTION] | None = None,
     ) -> AsyncNetworkStream:
         return HTTP1ThenHTTP2Stream(list(self._buffer))
 
@@ -204,6 +209,42 @@ async def test_proxy_tunneling_with_403() -> None:
         assert not proxy.connections
 
 
+class FailingTLSStream(AsyncMockStream):
+    async def start_tls(
+        self,
+        ssl_context: ssl.SSLContext,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> AsyncNetworkStream:
+        await self.aclose()
+        raise ConnectError("simulated TLS handshake failure")
+
+
+class FailingTLSBackend(AsyncMockBackend):
+    async def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Iterable[SOCKET_OPTION] | None = None,
+    ) -> AsyncNetworkStream:
+        return FailingTLSStream(list(self._buffer))
+
+
+@pytest.mark.anyio
+async def test_proxy_tunneling_with_tls_failure() -> None:
+    """
+    A TLS failure after a successful CONNECT should not leave the connection in the pool.
+    """
+    network_backend = FailingTLSBackend([b"HTTP/1.1 200 OK\r\n\r\n"])
+    proxy = Proxy("http://localhost:8080/")
+    async with AsyncConnectionPool(proxy=proxy, network_backend=network_backend) as pool:
+        with pytest.raises(ConnectError):
+            await pool.request("GET", "https://example.com/")
+        assert not pool.connections
+
+
 @pytest.mark.anyio
 async def test_proxy_tunneling_with_auth() -> None:
     """
@@ -234,6 +275,59 @@ async def test_proxy_tunneling_with_auth() -> None:
         assert response.content == b"Hello, world!"
 
 
+@pytest.mark.anyio
+async def test_proxy_forwarding_retries() -> None:
+    """
+    The `retries` option is honored when connecting to a forwarding proxy.
+    """
+    network_backend = NeedsRetryBackend(
+        [
+            b"HTTP/1.1 200 OK\r\n",
+            b"Content-Type: plain/text\r\n",
+            b"Content-Length: 13\r\n",
+            b"\r\n",
+            b"Hello, world!",
+        ]
+    )
+
+    async with AsyncConnectionPool(
+        proxy=Proxy("http://localhost:8080/"),
+        retries=3,
+        network_backend=network_backend,
+    ) as proxy:
+        response = await proxy.request("GET", "http://example.com/")
+        assert response.status == 200
+        assert response.content == b"Hello, world!"
+
+
+@pytest.mark.anyio
+async def test_proxy_tunneling_retries() -> None:
+    """
+    The `retries` option is honored when connecting to a tunneling proxy.
+    """
+    network_backend = NeedsRetryBackend(
+        [
+            # The initial response to the proxy CONNECT
+            b"HTTP/1.1 200 OK\r\n\r\n",
+            # The actual response from the remote server
+            b"HTTP/1.1 200 OK\r\n",
+            b"Content-Type: plain/text\r\n",
+            b"Content-Length: 13\r\n",
+            b"\r\n",
+            b"Hello, world!",
+        ]
+    )
+
+    async with AsyncHTTPProxy(
+        proxy_url="http://localhost:8080/",
+        retries=3,
+        network_backend=network_backend,
+    ) as proxy:
+        response = await proxy.request("GET", "https://example.com/")
+        assert response.status == 200
+        assert response.content == b"Hello, world!"
+
+
 def test_proxy_headers() -> None:
     proxy = Proxy(
         url="http://localhost:8080/",
@@ -255,9 +349,9 @@ def test_proxy_headers() -> None:
 async def test_proxy_forwarding_preserves_target_extension(
     method: str, target: bytes, forwarding_target: bytes
 ) -> None:
-    events: dict[str, dict[str, typing.Any]] = {}
+    events: dict[str, dict[str, Any]] = {}
 
-    async def trace(name: str, info: dict[str, typing.Any]) -> None:
+    async def trace(name: str, info: dict[str, Any]) -> None:
         events[name] = info
 
     network_backend = AsyncMockBackend([b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"])
@@ -273,9 +367,9 @@ async def test_proxy_forwarding_preserves_target_extension(
 
 @pytest.mark.anyio
 async def test_proxy_tunneling_preserves_target_extension() -> None:
-    events: dict[str, list[dict[str, typing.Any]]] = {}
+    events: dict[str, list[dict[str, Any]]] = {}
 
-    async def trace(name: str, info: dict[str, typing.Any]) -> None:
+    async def trace(name: str, info: dict[str, Any]) -> None:
         events.setdefault(name, []).append(info)
 
     network_backend = AsyncMockBackend(
@@ -299,9 +393,9 @@ async def test_proxy_tunneling_preserves_target_extension() -> None:
 
 @pytest.mark.anyio
 async def test_proxy_forwarding_uses_proxy_tls_hostname() -> None:
-    events: dict[str, dict[str, typing.Any]] = {}
+    events: dict[str, dict[str, Any]] = {}
 
-    async def trace(name: str, info: dict[str, typing.Any]) -> None:
+    async def trace(name: str, info: dict[str, Any]) -> None:
         events[name] = info
 
     network_backend = AsyncMockBackend([b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK"])
@@ -317,12 +411,16 @@ async def test_proxy_forwarding_uses_proxy_tls_hostname() -> None:
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     "sni_extensions, expected_hostname",
-    [({}, "192.0.2.1"), ({"sni_hostname": "example.com"}, "example.com")],
+    [
+        ({}, "192.0.2.1"),
+        ({"sni_hostname": "example.com"}, "example.com"),
+        ({"sni_hostname": "example.com."}, "example.com"),
+    ],
 )
 async def test_proxy_tunneling_respects_sni_hostname(sni_extensions: dict[str, str], expected_hostname: str) -> None:
-    events: dict[str, dict[str, typing.Any]] = {}
+    events: dict[str, dict[str, Any]] = {}
 
-    async def trace(name: str, info: dict[str, typing.Any]) -> None:
+    async def trace(name: str, info: dict[str, Any]) -> None:
         events[name] = info
 
     network_backend = AsyncMockBackend(

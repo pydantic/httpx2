@@ -1,4 +1,4 @@
-import typing
+from collections.abc import AsyncIterator, Iterator
 
 import pytest
 
@@ -47,6 +47,11 @@ def test_url_origin_socks5() -> None:
     origin = url.origin
     assert origin == httpcore2.Origin(scheme=b"socks5h", host=b"127.0.0.1", port=1080)
     assert str(origin) == "socks5h://127.0.0.1:1080"
+
+
+def test_url_origin_keeps_port_zero() -> None:
+    url = httpcore2.URL("http://www.example.com:0/")
+    assert url.origin == httpcore2.Origin(scheme=b"http", host=b"www.example.com", port=0)
 
 
 # Request
@@ -110,7 +115,7 @@ class ByteIterator:
     def __init__(self, chunks: list[bytes]) -> None:
         self._chunks = chunks
 
-    def __iter__(self) -> typing.Iterator[bytes]:
+    def __iter__(self) -> Iterator[bytes]:
         yield from self._chunks
 
 
@@ -144,7 +149,7 @@ class AsyncByteIterator:
     def __init__(self, chunks: list[bytes]) -> None:
         self._chunks = iter(chunks)
 
-    def __aiter__(self) -> typing.AsyncIterator[bytes]:
+    def __aiter__(self) -> AsyncIterator[bytes]:
         return self
 
     async def __anext__(self) -> bytes:

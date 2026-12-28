@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 import httpx2
@@ -116,6 +118,7 @@ def test_origin_effective_port(url: str, scheme: str, port: int | None) -> None:
         ("https://[2001:db8::1]", "https://[2001:0db8:0:0:0:0:0:1]"),
         ("https://[::ffff:192.168.0.1]", "https://[::ffff:c0a8:1]"),
         ("https://[fe80::1%25eth0]", "https://[fe80:0:0:0:0:0:0:1%25eth0]"),
+        ("https://[fe80::1%eth0]", "https://[fe80::1%25eth0]"),
     ],
 )
 def test_equivalent_origins(left: str, right: str) -> None:
@@ -131,7 +134,6 @@ def test_equivalent_origins(left: str, right: str) -> None:
         ("https://example.com", "https://example.com:444"),
         ("https://[::1]", "https://[::2]"),
         ("https://[fe80::1%25eth0]", "https://[fe80::1%25eth1]"),
-        ("https://[fe80::1%eth0]", "https://[fe80::1%25eth0]"),
         ("https://[2001:db8::1%30]", "https://[2001:db8::10]"),
     ],
 )
@@ -333,6 +335,28 @@ def test_url_invalid_port() -> None:
     with pytest.raises(httpx2.InvalidURL) as exc:
         httpx2.URL("https://example.com:abc/")
     assert str(exc.value) == "Invalid port: 'abc'"
+
+
+def test_url_boolean_port_after_integer_port() -> None:
+    assert httpx2.URL("https://example.com/", port=1).port == 1
+    with pytest.raises(httpx2.InvalidURL, match="Invalid port: 'True'"):
+        httpx2.URL("https://example.com/", port=True)
+
+
+def test_url_with_unhashable_string_subclass() -> None:
+    unhashable_string = type("UnhashableString", (str,), {"__hash__": None})
+
+    assert str(httpx2.URL(unhashable_string("https://example.com/"))) == "https://example.com/"
+    assert str(httpx2.URL("https://example.com/", path=unhashable_string("/path"))) == "https://example.com/path"
+
+
+@pytest.mark.parametrize(("length", "retained"), [(2048, True), (2049, False)])
+def test_url_longer_than_2048_characters_is_not_retained(length: int, retained: bool) -> None:
+    url = "https://example.com/".ljust(length, "a")
+    references = sys.getrefcount(url)
+
+    assert len(httpx2.URL(url).path) == length - len("https://example.com")
+    assert (sys.getrefcount(url) > references) is retained
 
 
 # Tests for path handling
@@ -925,6 +949,24 @@ def test_url_invalid_ipv6() -> None:
     with pytest.raises(httpx2.InvalidURL) as exc:
         httpx2.URL("https://[2001]/")
     assert str(exc.value) == "Invalid IPv6 address: '[2001]'"
+
+
+@pytest.mark.parametrize(
+    "zone,expected",
+    [("%en0", "en0"), ("%25en0", "en0"), ("%2525en0", "25en0"), ("%25", "25"), ("%2e", "2e")],
+)
+def test_ipv6_url_zone(zone: str, expected: str) -> None:
+    url = httpx2.URL(f"http://[fe80::1{zone}]:8080/")
+
+    assert url.host == f"fe80::1%{expected}"
+    assert url.raw_host == f"fe80::1%{expected}".encode()
+    assert url.netloc == f"[fe80::1%25{expected}]:8080".encode()
+    assert str(url) == f"http://[fe80::1%25{expected}]:8080/"
+    assert repr(url) == f"URL('http://[fe80::1%25{expected}]:8080/')"
+    assert httpx2.URL(str(url)).host == url.host
+    assert url.copy_with(path="/path").host == url.host
+    assert url.copy_with(host=url.host).host == url.host
+    assert url.copy_with(host=f"[fe80::1{zone}]").host == url.host
 
 
 @pytest.mark.parametrize("host", ["[::ffff:192.168.0.1]", "::ffff:192.168.0.1"])

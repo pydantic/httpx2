@@ -10,8 +10,9 @@ import codecs
 import io
 import itertools
 import sys
-import typing
 import zlib
+from collections.abc import Callable, Iterator, Sequence
+from typing import TYPE_CHECKING, ClassVar
 
 from ._exceptions import DecodingError
 
@@ -30,7 +31,7 @@ except ImportError:  # pragma: no cover
 
 # Zstandard support is optional on Python <= 3.13.
 # On Python 3.14+, the stdlib includes an optional built-in zstd implementation.
-if typing.TYPE_CHECKING:
+if TYPE_CHECKING:
     if sys.version_info >= (3, 14):
         from compression.zstd import ZstdDecompressor, ZstdError
     else:
@@ -50,41 +51,16 @@ else:  # pragma: no cover
 
 
 MAX_DECODE_CHUNK_SIZE = 2**20  # 1 MiB
-
-
-class Decompressor(typing.Protocol):
-    @property
-    def unconsumed_tail(self) -> bytes: ...
-
-    def decompress(self, data: bytes, max_length: int) -> bytes: ...
-
-    def flush(self) -> bytes: ...
-
-
-class ZlibDecompressor:
-    """
-    Drain a `zlib`/`gzip` decompressor in bounded pieces so a small compressed
-    input cannot inflate to an unbounded buffer in a single call.
-    """
-
-    def __init__(self, decompressor: Decompressor) -> None:
-        self.decompressor = decompressor
-
-    def decompress(self, data: bytes) -> typing.Iterator[bytes]:
-        decompressed = self.decompressor.decompress(data, MAX_DECODE_CHUNK_SIZE)
-        while decompressed:
-            yield decompressed
-            decompressed = self.decompressor.decompress(self.decompressor.unconsumed_tail, MAX_DECODE_CHUNK_SIZE)
-
-    def flush(self) -> bytes:
-        return self.decompressor.flush()
+MAX_GZIP_MEMBER_CHUNK_SIZE = 1024  # 1 KiB
+MAX_ZSTD_FRAME_CHUNK_SIZE = 1024  # 1 KiB
+GZIP_WBITS = zlib.MAX_WBITS | 16
 
 
 class ContentDecoder:
-    def decode(self, data: bytes) -> typing.Iterator[bytes]:
+    def decode(self, data: bytes) -> Iterator[bytes]:
         raise NotImplementedError()  # pragma: no cover
 
-    def flush(self) -> typing.Iterator[bytes]:
+    def flush(self) -> Iterator[bytes]:
         raise NotImplementedError()  # pragma: no cover
 
 
@@ -93,10 +69,10 @@ class IdentityDecoder(ContentDecoder):
     Handle unencoded data.
     """
 
-    def decode(self, data: bytes) -> typing.Iterator[bytes]:
+    def decode(self, data: bytes) -> Iterator[bytes]:
         yield data
 
-    def flush(self) -> typing.Iterator[bytes]:
+    def flush(self) -> Iterator[bytes]:
         yield from ()
 
 
@@ -109,21 +85,30 @@ class DeflateDecoder(ContentDecoder):
 
     def __init__(self) -> None:
         self.first_attempt = True
-        self.decompressor = ZlibDecompressor(zlib.decompressobj())
+        self.decompressor = zlib.decompressobj()
 
-    def decode(self, data: bytes) -> typing.Iterator[bytes]:
+    def decode(self, data: bytes) -> Iterator[bytes]:
         was_first_attempt = self.first_attempt
         self.first_attempt = False
         try:
-            yield from self.decompressor.decompress(data)
+            if not self.decompressor.eof:
+                chunk = data
+                while decoded := self.decompressor.decompress(chunk, MAX_DECODE_CHUNK_SIZE):
+                    yield decoded
+                    if self.decompressor.eof:
+                        break
+                    chunk = self.decompressor.unconsumed_tail
+                data = self.decompressor.unused_data
+            if data:
+                raise DecodingError("Trailing data after end of deflate stream.")
         except zlib.error as exc:
             if was_first_attempt:
-                self.decompressor = ZlibDecompressor(zlib.decompressobj(-zlib.MAX_WBITS))
+                self.decompressor = zlib.decompressobj(-zlib.MAX_WBITS)
                 yield from self.decode(data)
             else:
                 raise DecodingError(str(exc)) from exc
 
-    def flush(self) -> typing.Iterator[bytes]:
+    def flush(self) -> Iterator[bytes]:
         try:
             yield self.decompressor.flush()
         except zlib.error as exc:  # pragma: no cover
@@ -138,15 +123,45 @@ class GZipDecoder(ContentDecoder):
     """
 
     def __init__(self) -> None:
-        self.decompressor = ZlibDecompressor(zlib.decompressobj(zlib.MAX_WBITS | 16))
+        self.decompressor = zlib.decompressobj(GZIP_WBITS)
+        self.seen_data = False
 
-    def decode(self, data: bytes) -> typing.Iterator[bytes]:
+    def decode(self, data: bytes) -> Iterator[bytes]:
+        if not data:
+            return
+        self.seen_data = True
+        chunk: bytes | memoryview = data
+        remaining: memoryview | None = None
         try:
-            yield from self.decompressor.decompress(data)
+            while chunk or remaining:
+                if not chunk and remaining:
+                    chunk = remaining[:MAX_GZIP_MEMBER_CHUNK_SIZE]
+                    remaining = remaining[MAX_GZIP_MEMBER_CHUNK_SIZE:]
+
+                if self.decompressor.eof:
+                    # Accept zero padding after complete members, as gzip.decompress() does.
+                    if chunk[0] == 0:
+                        chunk = bytes(chunk).lstrip(b"\x00")
+                        continue
+                    self.decompressor = zlib.decompressobj(GZIP_WBITS)
+
+                while decoded := self.decompressor.decompress(chunk, MAX_DECODE_CHUNK_SIZE):
+                    yield decoded
+                    if self.decompressor.eof:
+                        break
+                    chunk = self.decompressor.unconsumed_tail
+
+                # Limit how much zlib copies into unused_data at each member boundary.
+                chunk = self.decompressor.unused_data
+                if len(chunk) > MAX_GZIP_MEMBER_CHUNK_SIZE:
+                    remaining = memoryview(chunk)
+                    chunk = b""
         except zlib.error as exc:
             raise DecodingError(str(exc)) from exc
 
-    def flush(self) -> typing.Iterator[bytes]:
+    def flush(self) -> Iterator[bytes]:
+        if self.seen_data and not self.decompressor.eof:
+            raise DecodingError("Gzip data is incomplete")
         try:
             yield self.decompressor.flush()
         except zlib.error as exc:  # pragma: no cover
@@ -173,7 +188,7 @@ class BrotliDecoder(ContentDecoder):
 
         self.decompressor = brotli.Decompressor()
         self.seen_data = False
-        self._decompress: typing.Callable[..., bytes]
+        self._decompress: Callable[..., bytes]
         if hasattr(self.decompressor, "decompress"):
             # The 'brotlicffi' package.
             self._decompress = self.decompressor.decompress  # pragma: no cover
@@ -181,7 +196,7 @@ class BrotliDecoder(ContentDecoder):
             # The 'brotli' package.
             self._decompress = self.decompressor.process
 
-    def decode(self, data: bytes) -> typing.Iterator[bytes]:
+    def decode(self, data: bytes) -> Iterator[bytes]:
         if not data:
             return
         self.seen_data = True
@@ -195,7 +210,7 @@ class BrotliDecoder(ContentDecoder):
         except brotli.error as exc:
             raise DecodingError(str(exc)) from exc
 
-    def flush(self) -> typing.Iterator[bytes]:
+    def flush(self) -> Iterator[bytes]:
         if not self.seen_data:
             return
         try:
@@ -227,29 +242,37 @@ class ZStandardDecoder(ContentDecoder):
         self.decompressor = ZstdDecompressor()
         self.seen_data = False
 
-    def decode(self, data: bytes) -> typing.Iterator[bytes]:
+    def decode(self, data: bytes) -> Iterator[bytes]:
         if not data:
             return
         self.seen_data = True
+        chunk: bytes | memoryview = data
+        remaining: memoryview | None = None
         try:
-            if self.decompressor.eof:
-                data = self.decompressor.unused_data + data
-                self.decompressor = ZstdDecompressor()
-            while True:
-                decompressed = self.decompressor.decompress(data, MAX_DECODE_CHUNK_SIZE)
+            while chunk or remaining:
+                if not chunk and remaining:
+                    chunk = remaining[:MAX_ZSTD_FRAME_CHUNK_SIZE]
+                    remaining = remaining[MAX_ZSTD_FRAME_CHUNK_SIZE:]
+
+                if self.decompressor.eof:
+                    self.decompressor = ZstdDecompressor()
+
+                decompressed = self.decompressor.decompress(chunk, MAX_DECODE_CHUNK_SIZE)
                 while decompressed:
                     yield decompressed
                     if self.decompressor.needs_input or self.decompressor.eof:
                         break
                     decompressed = self.decompressor.decompress(b"", MAX_DECODE_CHUNK_SIZE)
-                if not (self.decompressor.eof and self.decompressor.unused_data):
-                    break
-                data = self.decompressor.unused_data
-                self.decompressor = ZstdDecompressor()
+
+                # Limit how much the decompressor copies into unused_data at each frame boundary.
+                chunk = self.decompressor.unused_data
+                if len(chunk) > MAX_ZSTD_FRAME_CHUNK_SIZE:
+                    remaining = memoryview(chunk)
+                    chunk = b""
         except ZstdError as exc:
             raise DecodingError(str(exc)) from exc
 
-    def flush(self) -> typing.Iterator[bytes]:
+    def flush(self) -> Iterator[bytes]:
         if not self.seen_data:
             return
         if not self.decompressor.eof:
@@ -262,9 +285,9 @@ class MultiDecoder(ContentDecoder):
     Handle the case where multiple encodings have been applied.
     """
 
-    max_decode_links: typing.ClassVar[int] = 5
+    max_decode_links: ClassVar[int] = 5
 
-    def __init__(self, encodings: typing.Sequence[str]) -> None:
+    def __init__(self, encodings: Sequence[str]) -> None:
         """
         'encodings' should be the content codings in the order in which
         each was applied.
@@ -275,23 +298,23 @@ class MultiDecoder(ContentDecoder):
         # Note that we reverse the order for decoding.
         self.children: list[ContentDecoder] = [SUPPORTED_DECODERS[coding]() for coding in reversed(codings)]
 
-    def decode(self, data: bytes) -> typing.Iterator[bytes]:
-        streams: typing.Iterator[bytes] = iter((data,))
+    def decode(self, data: bytes) -> Iterator[bytes]:
+        streams: Iterator[bytes] = iter((data,))
         for child in self.children:
             streams = self._pipe(child.decode, streams)
         yield from streams
 
-    def flush(self) -> typing.Iterator[bytes]:
-        streams: typing.Iterator[bytes] = iter(())
+    def flush(self) -> Iterator[bytes]:
+        streams: Iterator[bytes] = iter(())
         for child in self.children:
             streams = itertools.chain(self._pipe(child.decode, streams), child.flush())
         yield from streams
 
     @staticmethod
     def _pipe(
-        decode: typing.Callable[[bytes], typing.Iterator[bytes]],
-        upstream: typing.Iterator[bytes],
-    ) -> typing.Iterator[bytes]:
+        decode: Callable[[bytes], Iterator[bytes]],
+        upstream: Iterator[bytes],
+    ) -> Iterator[bytes]:
         for chunk in upstream:
             yield from decode(chunk)
 
@@ -383,6 +406,9 @@ class TextDecoder:
         return self.decoder.decode(b"", True)
 
 
+DEFAULT_MAX_LINE_LENGTH = 1024 * 1024
+
+
 class LineDecoder:
     """
     Handles incrementally reading lines from text.
@@ -391,9 +417,11 @@ class LineDecoder:
     but handling the input iteratively.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, max_line_length: int | None = None) -> None:
         self.buffer: list[str] = []
+        self.buffer_length = 0
         self.trailing_cr: bool = False
+        self.max_line_length = max_line_length
 
     def decode(self, text: str) -> list[str]:
         # See https://docs.python.org/3/library/stdtypes.html#str.splitlines
@@ -418,12 +446,15 @@ class LineDecoder:
         if len(lines) == 1 and not trailing_newline:
             # No new lines, buffer the input and continue.
             self.buffer.append(lines[0])
+            self.buffer_length += len(lines[0])
+            if self.max_line_length is not None and self.buffer_length > self.max_line_length:
+                raise DecodingError(f"Line exceeded the {self.max_line_length} character limit.")
             return []
 
         if self.buffer:
             # Include any existing buffer in the first portion of the
             # splitlines result.
-            lines = ["".join(self.buffer) + lines[0]] + lines[1:]
+            lines = ["".join(self.buffer) + lines[0], *lines[1:]]
             self.buffer = []
 
         if not trailing_newline:
@@ -431,6 +462,14 @@ class LineDecoder:
             # then drop it from our output and start a new buffer.
             self.buffer = [lines.pop()]
 
+        buffer_length = len(self.buffer[0]) if self.buffer else 0
+        if (
+            self.max_line_length is not None
+            and self.buffer_length + len(text) > self.max_line_length
+            and (buffer_length > self.max_line_length or (lines and max(map(len, lines)) > self.max_line_length))
+        ):
+            raise DecodingError(f"Line exceeded the {self.max_line_length} character limit.")
+        self.buffer_length = buffer_length
         return lines
 
     def flush(self) -> list[str]:
@@ -439,6 +478,7 @@ class LineDecoder:
 
         lines = ["".join(self.buffer)]
         self.buffer = []
+        self.buffer_length = 0
         self.trailing_cr = False
         return lines
 

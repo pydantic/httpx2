@@ -1,13 +1,15 @@
 # Contributing
 
-Thank you for being interested in contributing to HTTPX.
+Thank you for being interested in contributing to HTTPX2.
+
+Only collaborators can open pull requests.
+If you found a bug or want a feature, start a [discussion](https://github.com/pydantic/httpx2/discussions) instead.
+
 There are many ways you can contribute to the project:
 
-- Try HTTPX and [report bugs/issues you find](https://github.com/pydantic/httpx2/issues/new)
-- [Implement new features](https://github.com/pydantic/httpx2/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
-- [Review Pull Requests of others](https://github.com/pydantic/httpx2/pulls)
-- Write documentation
-- Participate in discussions
+- Try HTTPX2 and report the bugs you find in a [discussion](https://github.com/pydantic/httpx2/discussions)
+- Help other users in [discussions](https://github.com/pydantic/httpx2/discussions)
+- Point out gaps in the documentation
 
 ## Reporting Bugs or Other Issues
 
@@ -16,8 +18,7 @@ Stumbled upon some unexpected behaviour?
 
 Contributions should generally start out with [a discussion](https://github.com/pydantic/httpx2/discussions).
 Possible bugs and feature requests may be raised in the "Q&A" category. We can then
-determine if the discussion needs to be escalated into an "Issue" or not, or if we'd
-consider a pull request.
+determine if the discussion needs to be escalated into an "Issue" or not.
 
 Try to be more descriptive as you can and in case of a bug report,
 provide as much information as possible like:
@@ -39,14 +40,12 @@ Some possibly useful tips for narrowing down potential issues...
 
 ## Development
 
-To start developing HTTPX create a **fork** of the
-[HTTPX repository](https://github.com/pydantic/httpx2) on GitHub.
+*This section and the ones below are targeted at HTTPX2 collaborators.*
 
-Then clone your fork with the following command replacing `YOUR-USERNAME` with
-your GitHub username:
+Clone the repository:
 
 ```shell
-$ git clone https://github.com/YOUR-USERNAME/httpx2
+$ git clone https://github.com/pydantic/httpx2
 ```
 
 You can now install the project and its dependencies using:
@@ -103,7 +102,7 @@ Once you've submitted your pull request, the test suite will automatically run, 
 If the test suite fails, you'll want to click through to the "Details" link, and try to identify why the test suite failed.
 
 <p align="center" style="margin: 0 0 10px">
-  <img src="https://raw.githubusercontent.com/pydantic/httpx2/master/docs/img/gh-actions-fail.png" alt='Failing PR commit status'>
+  <img src="https://raw.githubusercontent.com/pydantic/httpx2/main/docs/img/gh-actions-fail.png" alt='Failing PR commit status'>
 </p>
 
 Here are some common ways the test suite can fail:
@@ -111,7 +110,7 @@ Here are some common ways the test suite can fail:
 ### Check Job Failed
 
 <p align="center" style="margin: 0 0 10px">
-  <img src="https://raw.githubusercontent.com/pydantic/httpx2/master/docs/img/gh-actions-fail-check.png" alt='Failing GitHub action lint job'>
+  <img src="https://raw.githubusercontent.com/pydantic/httpx2/main/docs/img/gh-actions-fail-check.png" alt='Failing GitHub action lint job'>
 </p>
 
 This job failing means there is either a code formatting issue or type-annotation issue.
@@ -132,7 +131,7 @@ a variety of reasons like invalid markdown or missing configuration within `mkdo
 ### Python 3.X Job Failed
 
 <p align="center" style="margin: 0 0 10px">
-  <img src="https://raw.githubusercontent.com/pydantic/httpx2/master/docs/img/gh-actions-fail-test.png" alt='Failing GitHub action test job'>
+  <img src="https://raw.githubusercontent.com/pydantic/httpx2/main/docs/img/gh-actions-fail-test.png" alt='Failing GitHub action test job'>
 </p>
 
 This job failing means the unit tests failed or not all code paths are covered by unit tests.
@@ -148,20 +147,18 @@ message under the coverage report:
 
 ## Releasing
 
-*This section is targeted at HTTPX maintainers.*
+*This section is targeted at HTTPX2 maintainers.*
 
 Before releasing a new version, create a pull request that includes:
 
 - **An update to the changelog**:
     - We follow the format from [keepachangelog](https://keepachangelog.com/en/1.0.0/).
-    - [Compare](https://github.com/pydantic/httpx2/compare/) `master` with the tag of the latest release, and list all entries that are of interest to our users:
+    - [Compare](https://github.com/pydantic/httpx2/compare/) `main` with the tag of the latest release, and list all entries that are of interest to our users:
         - Things that **must** go in the changelog: added, changed, deprecated or removed features, and bug fixes.
         - Things that **should not** go in the changelog: changes to documentation, tests or tooling.
         - Try sorting entries in descending order of impact / importance.
         - Keep it concise and to-the-point. 🎯
-- **A version bump**: see `__version__.py`.
-
-For an example, see [#1006](https://github.com/encode/httpx/pull/1006).
+- **No version bump needed**: the version is derived automatically from git tags via `uv-dynamic-versioning`, so the tag is created with the release below.
 
 Once the release PR is merged, create a
 [new release](https://github.com/pydantic/httpx2/releases/new) including:

@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import gzip
 import io
+import os
 import tempfile
-import typing
+from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
@@ -95,7 +98,7 @@ def test_multipart_header_without_boundary(header: str) -> None:
 
 
 @pytest.mark.parametrize(("key"), (b"abc", 1, 2.3, None))
-def test_multipart_invalid_key(key: typing.Any) -> None:
+def test_multipart_invalid_key(key: Any) -> None:
     client = httpx2.Client(transport=httpx2.MockTransport(echo_request_content))
 
     data = {key: "abc"}
@@ -111,7 +114,7 @@ def test_multipart_invalid_key(key: typing.Any) -> None:
 
 
 @pytest.mark.parametrize(("value"), (object(), {"key": "value"}))
-def test_multipart_invalid_value(value: typing.Any) -> None:
+def test_multipart_invalid_value(value: Any) -> None:
     client = httpx2.Client(transport=httpx2.MockTransport(echo_request_content))
 
     data = {"text": value}
@@ -228,7 +231,7 @@ def test_multipart_rejects_control_characters_in_file_header_values(control_char
         httpx2.Request("POST", "https://www.example.com/", files=files)
 
 
-def test_multipart_encode(tmp_path: typing.Any) -> None:
+def test_multipart_encode(tmp_path: Any) -> None:
     path = str(tmp_path / "name.txt")
     with open(path, "wb") as f:
         f.write(b"<file content>")
@@ -408,19 +411,19 @@ def test_multipart_encode_non_seekable_filelike() -> None:
     """
 
     class IteratorIO(io.IOBase):
-        def __init__(self, iterator: typing.Iterator[bytes]) -> None:
+        def __init__(self, iterator: Iterator[bytes]) -> None:
             self._iterator = iterator
 
-        def read(self, *args: typing.Any) -> bytes:
+        def read(self, *args: Any) -> bytes:
             return b"".join(self._iterator)
 
-    def data() -> typing.Iterator[bytes]:
+    def data() -> Iterator[bytes]:
         yield b"Hello"
         yield b"World"
 
     url = "https://www.example.com/"
     headers = {"Content-Type": "multipart/form-data; boundary=BOUNDARY"}
-    fileobj: typing.Any = IteratorIO(data())
+    fileobj: Any = IteratorIO(data())
     files = {"file": fileobj}
 
     request = httpx2.Request("POST", url, headers=headers, files=files)
@@ -439,6 +442,41 @@ def test_multipart_encode_non_seekable_filelike() -> None:
         b"HelloWorld\r\n"
         b"--BOUNDARY--\r\n"
     )
+
+
+def test_multipart_encode_gzip_file() -> None:
+    content = b"0123456789" * 100
+    with tempfile.TemporaryFile() as raw:
+        raw.write(gzip.compress(content))
+        raw.seek(0)
+        with gzip.GzipFile(fileobj=raw, mode="rb") as file:
+            files: Any = {"file": file}
+            request = httpx2.Request("POST", "https://www.example.com/", files=files)
+            body = request.read()
+            assert int(request.headers["Content-Length"]) == len(body)
+            assert content in body
+
+
+def test_multipart_encode_pipe() -> None:
+    read_fd, write_fd = os.pipe()
+    with os.fdopen(read_fd, "rb") as file:
+        with os.fdopen(write_fd, "wb") as writer:
+            writer.write(b"0123456789")
+        request = httpx2.Request("POST", "https://www.example.com/", files={"file": file})
+        assert request.headers["Transfer-Encoding"] == "chunked"
+        assert "Content-Length" not in request.headers
+        assert b"0123456789" in request.read()
+
+
+def test_multipart_encode_gzip_pipe() -> None:
+    read_fd, write_fd = os.pipe()
+    with os.fdopen(read_fd, "rb") as raw:
+        with os.fdopen(write_fd, "wb") as writer:
+            writer.write(gzip.compress(b"0123456789"))
+        with gzip.GzipFile(fileobj=raw, mode="rb") as file:
+            files: Any = {"file": file}
+            with pytest.raises(io.UnsupportedOperation):
+                httpx2.Request("POST", "https://www.example.com/", files=files)
 
 
 def test_multipart_rewinds_files() -> None:
