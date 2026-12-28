@@ -581,6 +581,43 @@ class TestReceivePing:
             wsproto.events.CloseConnection(1000, ""),
         ]
 
+    async def test_async_receive_ping_with_buffered_messages(self) -> None:
+        class MockAsyncNetworkStream(AsyncNetworkStream):
+            def __init__(self) -> None:
+                self.connection = wsproto.connection.Connection(wsproto.connection.ConnectionType.SERVER)
+                self.events_to_send = [
+                    wsproto.events.TextMessage("first"),
+                    wsproto.events.Ping(b"first"),
+                    wsproto.events.TextMessage("second"),
+                    wsproto.events.Ping(b"second"),
+                    wsproto.events.CloseConnection(1000),
+                ]
+
+            async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+                try:
+                    event = self.events_to_send.pop(0)
+                    return self.connection.send(event)
+                except IndexError:  # pragma: no cover
+                    raise httpcore.ReadError()
+
+            async def write(self, buffer: bytes, timeout: float | None = None) -> None:
+                self.connection.receive_data(buffer)
+
+            async def aclose(self) -> None:
+                pass
+
+        stream = MockAsyncNetworkStream()
+        async with AsyncWebSocketSession(stream, queue_size=1, keepalive_ping_interval_seconds=None) as session:
+            await anyio.wait_all_tasks_blocked()
+            assert list(stream.connection.events()) == [wsproto.events.Pong(b"first")]
+            assert await session.receive_text(timeout=1) == "first"
+
+            await anyio.wait_all_tasks_blocked()
+            assert list(stream.connection.events()) == [wsproto.events.Pong(b"second")]
+            assert await session.receive_text(timeout=1) == "second"
+
+        assert list(stream.connection.events()) == [wsproto.events.CloseConnection(1000, "")]
+
     async def test_receive_unsolicited_pong(self) -> None:
         class MockNetworkStream(NetworkStream):
             def __init__(self) -> None:

@@ -275,7 +275,7 @@ class URL:
             b"socks5": 1080,
             b"socks5h": 1080,
         }[self.scheme]
-        return Origin(scheme=self.scheme, host=self.host, port=self.port or default_port)
+        return Origin(scheme=self.scheme, host=self.host, port=default_port if self.port is None else self.port)
 
     def __eq__(self, other: object) -> bool:
         return (
