@@ -101,13 +101,11 @@ def _init_socks5_connection(
     stream.write(outgoing_bytes, timeout=write_timeout)
 
     # Connect response
-    incoming_bytes = b""
-    reply_size = 4
-    while len(incoming_bytes) < reply_size and (chunk := stream.read(max_bytes=4096, timeout=read_timeout)):
+    incoming_bytes, size = b"", 4
+    while len(incoming_bytes) < size and (chunk := stream.read(max_bytes=4096, timeout=read_timeout)):
         incoming_bytes += chunk
-        # The address type (IPv4, domain name, or IPv6) sets the size of the reply.
-        reply_sizes = {b"\x01": 10, b"\x03": 7 + int.from_bytes(incoming_bytes[4:5], "big"), b"\x04": 22}
-        reply_size = reply_sizes.get(incoming_bytes[3:4], 4)
+        # The address type sets the reply size: IPv4, domain name (prefixed by its length), or IPv6.
+        size = {b"\x01": 10, b"\x03": 7 + sum(incoming_bytes[4:5]), b"\x04": 22}.get(incoming_bytes[3:4], 4)
     response = conn.receive_data(incoming_bytes)
     assert isinstance(response, socksio.socks5.SOCKS5Reply)
     if response.reply_code != socksio.socks5.SOCKS5ReplyCode.SUCCEEDED:
