@@ -100,18 +100,6 @@ DEFAULT_PORTS = {
 
 
 def format_host(host: bytes) -> bytes:
-    """
-    Wrap an IPv6 address literal in square brackets.
-
-    `URL.host` and `Origin.host` hold the host in the form required to establish
-    a connection, which for an IPv6 address is the bare address. Wherever the
-    host is instead rendered as part of a URL or of an authority, an IPv6
-    address literal must be bracketed, as an `IP-literal`.
-
-    * https://tools.ietf.org/html/rfc3986#section-3.2.2
-    """
-    # A colon cannot occur in a registered name or in an IPv4 address, so its
-    # presence is enough to tell an IPv6 address apart.
     return b"[%b]" % host if b":" in host else host
 
 

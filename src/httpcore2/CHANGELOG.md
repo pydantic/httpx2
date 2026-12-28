@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   ([#1447](https://github.com/pydantic/httpx2/pull/1447))
 * Connect over TLS to hosts with a trailing dot, such as `https://example.com./`, instead of failing certificate verification.
   ([#1007](https://github.com/pydantic/httpx2/pull/1007))
+* Keep the brackets around IPv6 addresses in the proxy request target and the default `Host` header, so that requests to them work through an HTTP proxy.
+  ([#1091](https://github.com/pydantic/httpx2/pull/1091))
 
 ## 2.18.3 (December 24th, 2026)
 

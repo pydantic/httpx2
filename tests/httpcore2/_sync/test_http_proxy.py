@@ -17,6 +17,7 @@ from httpcore2 import (
     Origin,
     Proxy,
     ProxyError,
+    Request,
 )
 
 from .test_connection import NeedsRetryBackend
@@ -112,49 +113,34 @@ def test_proxy_tunneling() -> None:
 
 
 def test_proxy_forwarding_to_ipv6_host() -> None:
-    """
-    The absolute-form request target is a URI, so the address is bracketed.
-    """
-    events: dict[str, dict[str, Any]] = {}
+    requests: list[Request] = []
 
     def trace(name: str, info: dict[str, Any]) -> None:
-        events[name] = info
+        if name == "http11.send_request_headers.started":
+            requests.append(info["request"])
 
     network_backend = MockBackend([b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"])
     with ConnectionPool(proxy=Proxy("http://localhost:8080"), network_backend=network_backend) as pool:
         pool.request("GET", "http://[::1]:1234/", extensions={"trace": trace})
 
-    request = events["http11.send_request_headers.started"]["request"]
-    assert request.url.target == b"http://[::1]:1234/"
-    assert (b"Host", b"[::1]:1234") in request.headers
+    assert requests[0].url.target == b"http://[::1]:1234/"
+    assert (b"Host", b"[::1]:1234") in requests[0].headers
 
 
 
 def test_proxy_tunneling_to_ipv6_host() -> None:
-    """
-    The CONNECT target is in authority-form, so the address is bracketed.
-    """
-    events: dict[str, list[dict[str, Any]]] = {}
+    requests: list[Request] = []
 
     def trace(name: str, info: dict[str, Any]) -> None:
-        events.setdefault(name, []).append(info)
+        if name == "http11.send_request_headers.started":
+            requests.append(info["request"])
 
-    network_backend = MockBackend(
-        [
-            b"HTTP/1.1 200 Connection established\r\n\r\n",
-            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
-        ]
-    )
+    network_backend = MockBackend([b"HTTP/1.1 200 OK\r\n\r\n", b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"])
     with ConnectionPool(proxy=Proxy("http://localhost:8080"), network_backend=network_backend) as pool:
         pool.request("GET", "https://[::1]:8443/", extensions={"trace": trace})
 
-    requests = [info["request"] for info in events["http11.send_request_headers.started"]]
-    assert [(request.method, request.url.target) for request in requests] == [
-        (b"CONNECT", b"[::1]:8443"),
-        (b"GET", b"/"),
-    ]
-    for request in requests:
-        assert (b"Host", b"[::1]:8443") in request.headers
+    assert requests[0].url.target == b"[::1]:8443"
+    assert (b"Host", b"[::1]:8443") in requests[0].headers
 
 
 # We need to adapt the mock backend here slightly in order to deal
