@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## Unreleased
+
+### Fixed
+
+* Close the transports of a client in reverse order, and close all of them even if one fails to open or close.
+  ([#1270](https://github.com/pydantic/httpx2/pull/1270))
+
 ## 2.18.4 (December 28th, 2026)
 
 ### Changed

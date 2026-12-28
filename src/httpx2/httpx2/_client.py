@@ -6,7 +6,7 @@ import logging
 import time
 import warnings
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator, Iterator, Mapping
-from contextlib import asynccontextmanager, contextmanager, suppress
+from contextlib import AsyncExitStack, ExitStack, asynccontextmanager, contextmanager, suppress
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Self
 
@@ -1373,10 +1373,10 @@ class Client(BaseClient):
         if self._state != ClientState.CLOSED:
             self._state = ClientState.CLOSED
 
-            self._transport.close()
-            for transport in self._mounts.values():
-                if transport is not None:
-                    transport.close()
+            with ExitStack() as stack:
+                for transport in (self._transport, *self._mounts.values()):
+                    if transport is not None:
+                        stack.callback(transport.close)
 
     def __enter__(self) -> Self:
         if self._state != ClientState.UNOPENED:
@@ -1386,12 +1386,14 @@ class Client(BaseClient):
             }[self._state]
             raise RuntimeError(msg)
 
+        # Stay closed if a transport fails to open, since the others are then closed again.
+        self._state = ClientState.CLOSED
+        with ExitStack() as stack:
+            for transport in (self._transport, *self._mounts.values()):
+                if transport is not None:
+                    stack.enter_context(transport)
+            stack.pop_all()
         self._state = ClientState.OPENED
-
-        self._transport.__enter__()
-        for transport in self._mounts.values():
-            if transport is not None:
-                transport.__enter__()
         return self
 
     def __exit__(
@@ -1402,10 +1404,11 @@ class Client(BaseClient):
     ) -> None:
         self._state = ClientState.CLOSED
 
-        self._transport.__exit__(exc_type, exc_value, traceback)
-        for transport in self._mounts.values():
+        stack = ExitStack()
+        for transport in (self._transport, *self._mounts.values()):
             if transport is not None:
-                transport.__exit__(exc_type, exc_value, traceback)
+                stack.push(transport)
+        stack.__exit__(exc_type, exc_value, traceback)
 
 
 class AsyncClient(BaseClient):
@@ -2214,10 +2217,10 @@ class AsyncClient(BaseClient):
         if self._state != ClientState.CLOSED:
             self._state = ClientState.CLOSED
 
-            await self._transport.aclose()
-            for proxy in self._mounts.values():
-                if proxy is not None:
-                    await proxy.aclose()
+            async with AsyncExitStack() as stack:
+                for transport in (self._transport, *self._mounts.values()):
+                    if transport is not None:
+                        stack.push_async_callback(transport.aclose)
 
     async def __aenter__(self) -> Self:
         if self._state != ClientState.UNOPENED:
@@ -2227,12 +2230,14 @@ class AsyncClient(BaseClient):
             }[self._state]
             raise RuntimeError(msg)
 
+        # Stay closed if a transport fails to open, since the others are then closed again.
+        self._state = ClientState.CLOSED
+        async with AsyncExitStack() as stack:
+            for transport in (self._transport, *self._mounts.values()):
+                if transport is not None:
+                    await stack.enter_async_context(transport)
+            stack.pop_all()
         self._state = ClientState.OPENED
-
-        await self._transport.__aenter__()
-        for proxy in self._mounts.values():
-            if proxy is not None:
-                await proxy.__aenter__()
         return self
 
     async def __aexit__(
@@ -2243,7 +2248,8 @@ class AsyncClient(BaseClient):
     ) -> None:
         self._state = ClientState.CLOSED
 
-        await self._transport.__aexit__(exc_type, exc_value, traceback)
-        for proxy in self._mounts.values():
-            if proxy is not None:
-                await proxy.__aexit__(exc_type, exc_value, traceback)
+        stack = AsyncExitStack()
+        for transport in (self._transport, *self._mounts.values()):
+            if transport is not None:
+                stack.push_async_exit(transport)
+        await stack.__aexit__(exc_type, exc_value, traceback)

@@ -283,10 +283,12 @@ async def test_context_managed_transport() -> None:
 
 @pytest.mark.anyio
 async def test_context_managed_transport_and_mount() -> None:
+    events: list[str] = []
+
     class Transport(httpx2.AsyncBaseTransport):
         def __init__(self, name: str) -> None:
             self.name: str = name
-            self.events: list[str] = []
+            self.events = events
 
         async def aclose(self) -> None:
             # The base implementation of httpx2.AsyncBaseTransport just
@@ -314,16 +316,62 @@ async def test_context_managed_transport_and_mount() -> None:
     async with httpx2.AsyncClient(transport=transport, mounts={"http://www.example.org": mounted}):
         pass
 
-    assert transport.events == [
+    assert events == [
         "transport.__aenter__",
-        "transport.aclose",
-        "transport.__aexit__",
-    ]
-    assert mounted.events == [
         "mounted.__aenter__",
         "mounted.aclose",
         "mounted.__aexit__",
+        "transport.aclose",
+        "transport.__aexit__",
     ]
+
+
+class FailingTransport(httpx2.AsyncBaseTransport):
+    def __init__(self) -> None:
+        self.close_count = 0
+
+    async def aclose(self) -> None:
+        self.close_count += 1
+        raise RuntimeError("failed to close")
+
+
+@pytest.mark.anyio
+async def test_exit_closes_every_transport_when_they_fail() -> None:
+    transport, mounted = FailingTransport(), FailingTransport()
+    with pytest.raises(RuntimeError, match="failed to close"):
+        async with httpx2.AsyncClient(transport=transport, mounts={"http://a": mounted}):
+            pass
+    assert (transport.close_count, mounted.close_count) == (1, 1)
+
+
+@pytest.mark.anyio
+async def test_aclose_closes_every_transport_when_they_fail() -> None:
+    transport, mounted = FailingTransport(), FailingTransport()
+    with pytest.raises(RuntimeError, match="failed to close"):
+        await httpx2.AsyncClient(transport=transport, mounts={"http://a": mounted}).aclose()
+    assert (transport.close_count, mounted.close_count) == (1, 1)
+
+
+@pytest.mark.anyio
+async def test_failing_to_open_a_transport_closes_the_others_once() -> None:
+    class Transport(httpx2.AsyncBaseTransport):
+        close_count = 0
+
+        async def aclose(self) -> None:
+            self.close_count += 1
+
+    class UnopenableTransport(httpx2.AsyncBaseTransport):
+        async def __aenter__(self) -> Self:
+            raise RuntimeError("failed to open")
+
+    transport = Transport()
+    client = httpx2.AsyncClient(transport=transport, mounts={"http://a": UnopenableTransport()})
+    with pytest.raises(RuntimeError, match="failed to open"):
+        await client.__aenter__()
+    assert transport.close_count == 1
+
+    await client.aclose()
+    assert transport.close_count == 1
 
 
 def hello_world(request: httpx2.Request) -> httpx2.Response:
