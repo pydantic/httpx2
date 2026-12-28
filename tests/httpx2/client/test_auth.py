@@ -543,6 +543,37 @@ async def test_digest_auth_resets_nonce_count_after_401() -> None:
     assert first_nc == second_nc  # ensures the nonce count is reset when the authentication failed
 
 
+def test_digest_auth_returns_challenge_from_cross_origin_redirect() -> None:
+    requests: list[httpx2.Request] = []
+
+    def app(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        if request.url.host == "other.example.org":
+            return httpx2.Response(401, headers={"WWW-Authenticate": 'Digest realm="other", nonce="other"'})
+        if "Authorization" not in request.headers:
+            return httpx2.Response(401, headers={"WWW-Authenticate": 'Digest realm="example", nonce="example"'})
+        if request.method == "GET":
+            return httpx2.Response(200)
+        return httpx2.Response(303, headers={"Location": "https://other.example.org/"})
+
+    auth = httpx2.DigestAuth(username="user", password="password123")
+    with httpx2.Client(transport=httpx2.MockTransport(app), auth=auth, follow_redirects=True) as client:
+        client.get("https://example.org/")
+        requests.clear()
+
+        response = client.post("https://example.org/", content=b"data")
+        assert response.status_code == 401
+        assert response.url == "https://other.example.org/"
+        assert [(request.method, request.url.host) for request in requests] == [
+            ("POST", "example.org"),
+            ("GET", "other.example.org"),
+        ]
+
+        response = client.get("https://example.org/")
+        assert response.status_code == 200
+        assert 'nonce="example"' in response.request.headers["Authorization"]
+
+
 @pytest.mark.parametrize(
     "auth_header",
     [

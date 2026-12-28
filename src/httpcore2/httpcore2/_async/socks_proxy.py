@@ -8,7 +8,14 @@ import socksio
 
 from .._backends.auto import AutoBackend
 from .._backends.base import AsyncNetworkBackend, AsyncNetworkStream
-from .._exceptions import ConnectError, ConnectionNotAvailable, ConnectTimeout, ProxyError
+from .._exceptions import (
+    ConnectError,
+    ConnectionNotAvailable,
+    ConnectTimeout,
+    LocalProtocolError,
+    ProxyError,
+    map_exceptions,
+)
 from .._models import URL, Origin, Request, Response, enforce_bytes, enforce_url
 from .._ssl import default_ssl_context
 from .._synchronization import AsyncLock
@@ -227,8 +234,10 @@ class AsyncSocks5Connection(AsyncConnectionInterface):
                         "auth": self._proxy_auth,
                         "timeouts": timeouts,
                     }
+                    exc_map = {socksio.ProtocolError: ProxyError, OverflowError: LocalProtocolError}
                     async with Trace("setup_socks5_connection", logger, request, kwargs) as trace:
-                        await _init_socks5_connection(**kwargs)
+                        with map_exceptions(exc_map):
+                            await _init_socks5_connection(**kwargs)
                         trace.return_value = stream
 
                     # Upgrade the stream to SSL
@@ -239,9 +248,10 @@ class AsyncSocks5Connection(AsyncConnectionInterface):
                         )
                         ssl_context.set_alpn_protocols(alpn_protocols)
 
+                        server_hostname = sni_hostname or self._remote_origin.host.decode("ascii")
                         kwargs = {
                             "ssl_context": ssl_context,
-                            "server_hostname": sni_hostname or self._remote_origin.host.decode("ascii"),
+                            "server_hostname": server_hostname.removesuffix("."),
                             "timeout": timeout,
                         }
                         async with Trace("start_tls", logger, request, kwargs) as trace:

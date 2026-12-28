@@ -71,15 +71,13 @@ SENSITIVE_HEADERS = {"authorization", "proxy-authorization"}
 _T = TypeVar("_T")
 
 
-def _is_known_encoding(encoding: str) -> bool:
-    """
-    Return `True` if `encoding` is a known codec.
-    """
+def _is_supported_charset(encoding: str) -> bool:
     try:
-        codecs.lookup(encoding)
+        # Use the canonical name so aliases resolve too. UTF-7 requires explicit
+        # opt-in; `punycode` and `idna` are hostname encodings, not text charsets.
+        return codecs.lookup(encoding).name not in ("utf-7", "punycode", "idna")
     except LookupError:
         return False
-    return True
 
 
 def _normalize_header_key(key: str | bytes, encoding: str | None = None) -> bytes:
@@ -679,14 +677,17 @@ class Response:
         The priority for determining this is given by...
 
         * `.encoding = <>` has been set explicitly.
-        * The encoding as specified by the charset parameter in the Content-Type header.
+        * The charset in the Content-Type header, if supported.
         * The encoding as determined by `default_encoding`, which may either be
           a string like "utf-8" indicating the encoding to use, or may be a callable
           which enables charset autodetection.
         """
         if not hasattr(self, "_encoding"):
             encoding = self.charset_encoding
-            if encoding is None or not _is_known_encoding(encoding):
+            if encoding is not None and not _is_supported_charset(encoding):
+                encoding = None
+
+            if encoding is None:
                 if isinstance(self.default_encoding, str):
                     encoding = self.default_encoding
                 elif hasattr(self, "_content"):

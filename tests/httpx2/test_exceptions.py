@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import contextlib
+import copy
+import pickle
 import socket
 import ssl
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING
 
 import pytest
@@ -63,6 +65,31 @@ def test_request_attribute() -> None:
     request = httpx2.Request("GET", "https://www.example.com")
     exc = httpx2.ReadTimeout("Read operation timed out", request=request)
     assert exc.request == request
+
+
+def test_http_status_error_pickle_and_copy() -> None:
+    request = httpx2.Request("GET", "https://www.example.com")
+    exc = httpx2.HTTPStatusError("Not found", request=request, response=httpx2.Response(404, request=request))
+
+    unpickled = pickle.loads(pickle.dumps(exc))
+
+    assert isinstance(unpickled, httpx2.HTTPStatusError)
+    assert str(unpickled) == "Not found"
+    assert unpickled.request.url == request.url
+    assert unpickled.response.status_code == 404
+    assert copy.copy(exc).response is exc.response
+
+
+@pytest.mark.parametrize(
+    "exc_class", [httpx2.StreamConsumed, httpx2.StreamClosed, httpx2.ResponseNotRead, httpx2.RequestNotRead]
+)
+def test_stream_error_pickle(exc_class: Callable[[], httpx2.StreamError]) -> None:
+    exc = exc_class()
+
+    unpickled = pickle.loads(pickle.dumps(exc))
+
+    assert type(unpickled) is exc_class
+    assert str(unpickled) == str(exc)
 
 
 @pytest.fixture

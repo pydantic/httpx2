@@ -74,9 +74,10 @@ class TrioStream(AsyncNetworkStream):
             try:
                 with trio.fail_after(timeout_or_inf):
                     await ssl_stream.do_handshake()
-            except Exception as exc:  # pragma: no cover
-                await self.aclose()
-                raise exc
+            except BaseException:
+                with trio.CancelScope(shield=True):
+                    await self.aclose()
+                raise
         return TrioStream(ssl_stream)
 
     def get_extra_info(self, info: str) -> Any:

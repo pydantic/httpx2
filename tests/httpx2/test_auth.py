@@ -294,6 +294,17 @@ def test_digest_auth_empty_realm() -> None:
     assert request.headers["Authorization"].startswith('Digest username="user", realm="", nonce="..."')
 
 
+def test_digest_auth_with_response_without_request() -> None:
+    auth = httpx2.DigestAuth(username="user", password="pass")
+    flow = auth.sync_auth_flow(httpx2.Request("GET", "https://www.example.com"))
+    next(flow)
+
+    headers = {"WWW-Authenticate": 'Digest realm="...", qop="auth", nonce="...", opaque="..."'}
+    request = flow.send(httpx2.Response(status_code=401, headers=headers))
+
+    assert request.headers["Authorization"].startswith("Digest")
+
+
 def test_digest_auth_unsupported_algorithm() -> None:
     auth = httpx2.DigestAuth(username="user", password="pass")
     flow = auth.sync_auth_flow(httpx2.Request("GET", "https://www.example.com"))

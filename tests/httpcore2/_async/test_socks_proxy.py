@@ -1,3 +1,5 @@
+from typing import Any
+
 import pytest
 
 import httpcore2
@@ -218,3 +220,70 @@ async def test_socks5_request_retries() -> None:
     ) as proxy:
         with pytest.raises(httpcore2.ConnectError):
             await proxy.request("GET", "https://example.com/")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "buffer",
+    [
+        pytest.param([], id="closed-before-auth-reply"),
+        pytest.param([b"HTTP/1.1 400 Bad Request\r\n\r\n"], id="auth-reply-not-socks"),
+        pytest.param([b"\x05\x80"], id="unassigned-auth-method"),
+        pytest.param([b"\x05\x00"], id="closed-before-connect-reply"),
+        pytest.param([b"\x05\x00", b"HTTP/1.1 400 Bad Request\r\n\r\n"], id="connect-reply-not-socks"),
+        pytest.param([b"\x05\x00", b"\x05\x63\x00\x01\x00\x00\x00\x00\x00\x00"], id="unassigned-reply-code"),
+    ],
+)
+async def test_socks5_malformed_reply(buffer: list[bytes]) -> None:
+    proxy = httpcore2.Proxy("socks5://localhost:8080/")
+    network_backend = httpcore2.AsyncMockBackend(buffer)
+    async with httpcore2.AsyncConnectionPool(proxy=proxy, network_backend=network_backend) as pool:
+        with pytest.raises(httpcore2.ProxyError, match="Malformed reply"):
+            await pool.request("GET", "https://example.com/")
+        assert not pool.connections
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("host", "port"),
+    [pytest.param(b"a" * 256, 443, id="host"), pytest.param(b"example.com", 65536, id="port")],
+)
+async def test_socks5_address_too_large(host: bytes, port: int) -> None:
+    proxy = httpcore2.Proxy("socks5://localhost:8080/")
+    network_backend = httpcore2.AsyncMockBackend([b"\x05\x00"])
+    async with httpcore2.AsyncConnectionPool(proxy=proxy, network_backend=network_backend) as pool:
+        with pytest.raises(httpcore2.LocalProtocolError):
+            await pool.request("GET", httpcore2.URL(scheme=b"https", host=host, port=port, target=b"/"))
+        assert not pool.connections
+
+
+@pytest.mark.anyio
+async def test_socks5_credentials_too_large() -> None:
+    proxy = httpcore2.Proxy("socks5://localhost:8080/", auth=(b"username", b"p" * 256))
+    network_backend = httpcore2.AsyncMockBackend([b"\x05\x02"])
+    async with httpcore2.AsyncConnectionPool(proxy=proxy, network_backend=network_backend) as pool:
+        with pytest.raises(httpcore2.LocalProtocolError):
+            await pool.request("GET", "https://example.com/")
+        assert not pool.connections
+
+
+@pytest.mark.anyio
+async def test_socks5_trailing_dot_is_only_removed_for_tls() -> None:
+    events: dict[str, dict[str, Any]] = {}
+
+    async def trace(name: str, info: dict[str, Any]) -> None:
+        events[name] = info
+
+    proxy = httpcore2.Proxy("socks5://localhost:8080/")
+    network_backend = httpcore2.AsyncMockBackend(
+        [
+            b"\x05\x00",
+            b"\x05\x00\x00\x01\xff\x00\x00\x01\x00\x50",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+        ]
+    )
+    async with httpcore2.AsyncConnectionPool(proxy=proxy, network_backend=network_backend) as pool:
+        await pool.request("GET", "https://example.com./", extensions={"trace": trace})
+
+    assert events["socks.setup_socks5_connection.started"]["host"] == "example.com."
+    assert events["socks.start_tls.started"]["server_hostname"] == "example.com"

@@ -2,6 +2,8 @@ import json
 import sys
 from collections.abc import Iterable
 
+import anyio
+import anyio.abc
 import pytest
 from pytest_httpbin.serve import Server
 
@@ -90,3 +92,29 @@ if sys.version_info >= (3, 15):  # pragma: no cover - lazy imports are new in Py
                     assert getattr(lazy, name).__module__ == "httpcore2"
         finally:
             sys.set_lazy_imports(previous)
+
+
+@pytest.mark.anyio
+async def test_cancelled_tls_handshake_closes_connection() -> None:
+    client_hello_received = anyio.Event()
+    closed = anyio.Event()
+
+    async def never_answer(stream: anyio.abc.SocketStream) -> None:
+        async with stream:
+            await stream.receive()
+            client_hello_received.set()
+            with pytest.raises((anyio.EndOfStream, anyio.BrokenResourceError)):
+                await stream.receive()
+            closed.set()
+
+    async with await anyio.create_tcp_listener(local_host="127.0.0.1") as listener:
+        port = listener.extra(anyio.abc.SocketAttribute.local_port)
+        async with anyio.create_task_group() as server, httpcore2.AsyncConnectionPool() as pool:
+            server.start_soon(listener.serve, never_answer)
+            async with anyio.create_task_group() as client:
+                client.start_soon(pool.request, "GET", f"https://127.0.0.1:{port}/")
+                await client_hello_received.wait()
+                client.cancel_scope.cancel()
+            with anyio.fail_after(5):
+                await closed.wait()
+            server.cancel_scope.cancel()

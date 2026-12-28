@@ -4,6 +4,51 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## Unreleased
+
+### Changed
+
+* Ignore the `punycode` and `idna` charsets declared by a response, since they are hostname encodings rather than text charsets. `response.charset_encoding` still reports the declared charset, and `default_encoding` is used to decode the text. To decode a trusted response as `punycode`, set `response.encoding = "punycode"` before reading the text.
+  ([#1442](https://github.com/pydantic/httpx2/pull/1442))
+
+### Fixed
+
+* Strip `Content-Type`, `Content-Encoding`, `Content-Language`, and `Content-Location` when a redirect changes the method to `GET` and drops the request body.
+  ([#1444](https://github.com/pydantic/httpx2/pull/1444))
+* Raise `io.UnsupportedOperation` instead of sending an empty body when a file passed as `content` cannot be rewound after measuring its length, such as a gzip stream read from a pipe.
+  ([#1445](https://github.com/pydantic/httpx2/pull/1445))
+* Allow pickling and copying `HTTPStatusError`, `StreamConsumed`, `StreamClosed`, `ResponseNotRead`, and `RequestNotRead`, so that raising them in a worker no longer breaks a `ProcessPoolExecutor`.
+  ([#1448](https://github.com/pydantic/httpx2/pull/1448))
+* Raise `StreamConsumed` instead of sending an empty body when a request with an iterator body is sent again, such as on a 307 redirect.
+  ([#1449](https://github.com/pydantic/httpx2/pull/1449))
+
+## 2.18.3 (December 24th, 2026)
+
+### Fixed
+
+* Avoid repeatedly copying trailing data when decoding multi-frame Zstandard responses.
+  ([#1438](https://github.com/pydantic/httpx2/pull/1438))
+
+## 2.18.2 (December 23rd, 2026)
+
+### Changed
+
+* Use `default_encoding` to decode text when the server declares UTF-7. `response.charset_encoding` still reports the declared charset. To decode a trusted response as UTF-7, set `response.encoding = "utf-7"` before reading the text.
+  ([#1435](https://github.com/pydantic/httpx2/pull/1435))
+* Raise `DecodingError` for truncated gzip members and invalid trailing data after gzip or deflate streams. Zero padding between or after complete gzip members is still accepted.
+  ([#1428](https://github.com/pydantic/httpx2/pull/1428), [#1433](https://github.com/pydantic/httpx2/pull/1433))
+
+### Fixed
+
+* Decode all members of a concatenated gzip response instead of returning only the first. Avoid buffering and repeatedly copying trailing data when streaming gzip and deflate responses.
+  ([#1428](https://github.com/pydantic/httpx2/pull/1428), [#1430](https://github.com/pydantic/httpx2/pull/1430))
+* Stop `DigestAuth` from resending the original request when a redirect leads to an authentication challenge from another origin.
+  ([#1434](https://github.com/pydantic/httpx2/pull/1434))
+* Honor `queue_size` when buffering incoming messages in `AsyncWebSocketSession`.
+  ([#1423](https://github.com/pydantic/httpx2/pull/1423))
+* Preserve non-ASCII path and header bytes in `WSGITransport` by using the Latin-1 mapping required by PEP 3333.
+  ([#1321](https://github.com/pydantic/httpx2/pull/1321))
+
 ## 2.18.1 (December 7th, 2026)
 
 No changes since `2.18.0`. Version bumped to stay in lockstep with `httpcore2`.

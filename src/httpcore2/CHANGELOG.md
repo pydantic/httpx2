@@ -4,6 +4,32 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## Unreleased
+
+### Fixed
+
+* Raise `ProxyError` for malformed SOCKS5 proxy replies, and `LocalProtocolError` for hosts, ports, or credentials too large for SOCKS5, instead of leaking `socksio.ProtocolError` and `OverflowError`.
+  ([#1413](https://github.com/pydantic/httpx2/pull/1413))
+* Close the proxy connection when the TLS handshake fails after a successful `CONNECT`, instead of leaking a connection pool slot.
+  ([#1226](https://github.com/pydantic/httpx2/pull/1226))
+* Release the pool request when closing a response is cancelled, so that a waiting request gets the connection slot.
+  ([#1447](https://github.com/pydantic/httpx2/pull/1447))
+* Connect over TLS to hosts with a trailing dot, such as `https://example.com./`, instead of failing certificate verification.
+  ([#1007](https://github.com/pydantic/httpx2/pull/1007))
+
+## 2.18.3 (December 24th, 2026)
+
+No changes since `2.18.2`. Version bumped to stay in lockstep with `httpx2`.
+
+## 2.18.2 (December 23rd, 2026)
+
+### Fixed
+
+* Close the underlying connection when a TLS handshake is cancelled on the AnyIO or Trio backend.
+  ([#1436](https://github.com/pydantic/httpx2/pull/1436))
+* Preserve an explicit port `0` in `URL.origin` instead of replacing it with the scheme's default port.
+  ([#1431](https://github.com/pydantic/httpx2/pull/1431))
+
 ## 2.18.1 (December 7th, 2026)
 
 ### Fixed
