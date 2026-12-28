@@ -3,6 +3,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import threading
+import time
 import typing
 from unittest.mock import patch
 
@@ -11,6 +12,7 @@ import pytest
 import wsproto
 from starlette.websockets import WebSocket
 
+import httpcore2
 import httpx2 as httpx
 from httpcore2 import AsyncNetworkStream, NetworkStream
 from httpx2.websockets import AsyncWebSocketSession, WebSocketSession, _api
@@ -145,3 +147,117 @@ async def test_async_receive_reassembles_fragmented_message(
         event = await ws.receive()
         assert isinstance(event, wsproto.events.Message)
         assert event.data == expected
+
+
+def test_sync_close_bounds_closing_handshake() -> None:
+    recorded: list[float | None] = []
+
+    class StallingStream(NetworkStream):
+        def __init__(self) -> None:
+            self._closed = threading.Event()
+
+        def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            self._closed.wait()
+            return b""
+
+        def write(self, buffer: bytes, timeout: float | None = None) -> None:
+            recorded.append(timeout)
+            raise httpcore2.WriteTimeout("server stopped reading")
+
+        def close(self) -> None:
+            self._closed.set()
+
+    with WebSocketSession(StallingStream(), close_timeout_seconds=0.25):
+        time.sleep(0.05)
+
+    assert recorded == [0.25]
+
+
+def test_sync_close_without_timeout_applies_no_deadline() -> None:
+    recorded: list[float | None] = []
+
+    class StallingStream(NetworkStream):
+        def __init__(self) -> None:
+            self._closed = threading.Event()
+
+        def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            self._closed.wait()
+            return b""
+
+        def write(self, buffer: bytes, timeout: float | None = None) -> None:
+            recorded.append(timeout)
+
+        def close(self) -> None:
+            self._closed.set()
+
+    with WebSocketSession(StallingStream(), close_timeout_seconds=None):
+        time.sleep(0.05)
+
+    assert recorded == [None]
+
+
+def test_sync_close_gives_up_when_background_write_holds_lock() -> None:
+    server = wsproto.connection.Connection(wsproto.connection.ConnectionType.SERVER)
+    ping = server.send(wsproto.events.Ping())
+    recorded: list[float | None] = []
+
+    class StallingStream(NetworkStream):
+        def __init__(self) -> None:
+            self._closed = threading.Event()
+
+        def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            return ping
+
+        def write(self, buffer: bytes, timeout: float | None = None) -> None:
+            recorded.append(timeout)
+            self._closed.wait()
+
+        def close(self) -> None:
+            self._closed.set()
+
+    with WebSocketSession(StallingStream(), close_timeout_seconds=0.1):
+        time.sleep(0.05)
+
+    assert recorded == [None]
+
+
+def test_sync_background_read_tolerates_timeout() -> None:
+    class StallingStream(NetworkStream):
+        def __init__(self) -> None:
+            self._closed = threading.Event()
+            self._timed_out = False
+
+        def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            if not self._timed_out:
+                self._timed_out = True
+                raise httpcore2.ReadTimeout("idle")
+            self._closed.wait()
+            return b""
+
+        def write(self, buffer: bytes, timeout: float | None = None) -> None: ...
+
+        def close(self) -> None:
+            self._closed.set()
+
+    with WebSocketSession(StallingStream(), close_timeout_seconds=0.1):
+        time.sleep(0.05)
+
+
+@pytest.mark.anyio
+async def test_async_close_bounds_closing_handshake() -> None:
+    recorded: list[float | None] = []
+
+    class StallingStream(AsyncNetworkStream):
+        async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            return b""
+
+        async def write(self, buffer: bytes, timeout: float | None = None) -> None:
+            recorded.append(timeout)
+            raise httpcore2.WriteTimeout("server stopped reading")
+
+        async def aclose(self) -> None: ...
+
+    async with AsyncWebSocketSession(StallingStream(), close_timeout_seconds=0.25):
+        await anyio.sleep(0.05)
+
+    assert recorded == [0.25]
