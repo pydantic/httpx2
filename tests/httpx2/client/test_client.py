@@ -40,13 +40,27 @@ def test_get(server: TestServer) -> None:
     [
         pytest.param("invalid://example.org", id="scheme-not-http(s)"),
         pytest.param("://example.org", id="no-scheme"),
-        pytest.param("http://", id="no-host"),
     ],
 )
 def test_get_invalid_url(server: TestServer, url: str) -> None:
     with httpx2.Client() as client:
         with pytest.raises((httpx2.UnsupportedProtocol, httpx2.LocalProtocolError)):
             client.get(url)
+
+
+@pytest.mark.parametrize("url", ["http://", "https:/example.org"])
+@pytest.mark.parametrize("base_url", ["", "https://www.example.com/"])
+def test_get_url_with_scheme_and_no_host(base_url: str, url: str) -> None:
+    with httpx2.Client(base_url=base_url) as client:
+        with pytest.raises(httpx2.InvalidURL, match="URL has a scheme but no host"):
+            client.get(url)
+
+
+def test_url_with_no_host_error_hides_password() -> None:
+    with httpx2.Client() as client:
+        with pytest.raises(httpx2.InvalidURL) as exc_info:
+            client.get("https://user:secret@")
+    assert "secret" not in str(exc_info.value)
 
 
 def test_build_request(server: TestServer) -> None:
@@ -421,6 +435,10 @@ def test_mounted_transport() -> None:
     assert response.json() == {"app": "unmounted"}
 
     response = client.get("custom://www.example.com")
+    assert response.status_code == 200
+    assert response.json() == {"app": "mounted"}
+
+    response = client.get("custom:///path")
     assert response.status_code == 200
     assert response.json() == {"app": "mounted"}
 
