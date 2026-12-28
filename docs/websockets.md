@@ -101,6 +101,7 @@ You can also send a Ping manually. `ping()` returns an event that is set when th
 | `queue_size` | 512 | The size of the queue holding received messages until they are consumed. When full, the session stops reading from the server until room is available. |
 | `keepalive_ping_interval_seconds` | 20.0 | The interval between automatic keepalive pings. Use `None` to disable them. |
 | `keepalive_ping_timeout_seconds` | 20.0 | How long to wait for the server to answer a keepalive ping before considering the connection lost. |
+| `close_timeout_seconds` | 10.0 | How long the closing handshake may take before the session closes the connection anyway, so a server that stops reading cannot block teardown. Use `None` to wait without a deadline. |
 
 ## Accessing the handshake response
 

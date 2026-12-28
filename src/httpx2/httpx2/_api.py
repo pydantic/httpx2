@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from ._client import Client
 from ._config import (
+    DEFAULT_CLOSE_TIMEOUT_SECONDS,
     DEFAULT_KEEPALIVE_PING_INTERVAL_SECONDS,
     DEFAULT_KEEPALIVE_PING_TIMEOUT_SECONDS,
     DEFAULT_MAX_MESSAGE_SIZE_BYTES,
@@ -496,6 +497,7 @@ def websocket(
     queue_size: int = DEFAULT_QUEUE_SIZE,
     keepalive_ping_interval_seconds: float | None = DEFAULT_KEEPALIVE_PING_INTERVAL_SECONDS,
     keepalive_ping_timeout_seconds: float | None = DEFAULT_KEEPALIVE_PING_TIMEOUT_SECONDS,
+    close_timeout_seconds: float | None = DEFAULT_CLOSE_TIMEOUT_SECONDS,
 ) -> Generator[WebSocketSession]:
     """
     Open a WebSocket session.
@@ -528,5 +530,6 @@ def websocket(
             queue_size=queue_size,
             keepalive_ping_interval_seconds=keepalive_ping_interval_seconds,
             keepalive_ping_timeout_seconds=keepalive_ping_timeout_seconds,
+            close_timeout_seconds=close_timeout_seconds,
         ) as session:
             yield session

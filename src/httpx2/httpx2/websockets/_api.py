@@ -6,6 +6,7 @@ import contextlib
 import json
 import queue
 import secrets
+import socket
 import sys
 import threading
 from collections.abc import AsyncGenerator, Callable, Generator
@@ -493,24 +494,36 @@ class WebSocketSession:
         self._should_close.set()
         if self._executor is not None:
             self._executor.shutdown(False)
-        if self.connection.state not in {
-            wsproto.connection.ConnectionState.LOCAL_CLOSING,
-            wsproto.connection.ConnectionState.CLOSED,
-        }:
-            event = wsproto.events.CloseConnection(code, reason)
-            data = self.connection.send(event)
-            # Bound the closing handshake so a server that stops reading cannot
-            # block teardown: give up on the write lock and the Close frame after
-            # the timeout, then close the socket regardless.
-            lock_timeout = self._close_timeout_seconds if self._close_timeout_seconds is not None else -1
-            if self._write_lock.acquire(timeout=lock_timeout):
-                try:
-                    self.stream.write(data, timeout=self._close_timeout_seconds)
-                except (httpcore2.WriteError, httpcore2.WriteTimeout):
-                    pass
-                finally:
-                    self._write_lock.release()
-        self.stream.close()
+
+        # The closing handshake and the background receive thread share one blocking
+        # socket, so neither `settimeout` nor `close()` reliably bounds teardown. A
+        # watchdog shuts the socket down after the deadline, which unblocks any
+        # in-flight read or write (including a background Pong) and lets the receive
+        # thread exit, so a server that stops reading cannot stall teardown.
+        socket_: socket.socket | None = self.stream.get_extra_info("socket")
+        watchdog: threading.Timer | None = None
+        if self._close_timeout_seconds is not None and socket_ is not None:
+
+            def shutdown(sock: socket.socket = socket_) -> None:
+                with contextlib.suppress(OSError):
+                    sock.shutdown(socket.SHUT_RDWR)
+
+            watchdog = threading.Timer(self._close_timeout_seconds, shutdown)
+            watchdog.start()
+
+        try:
+            if self.connection.state not in {
+                wsproto.connection.ConnectionState.LOCAL_CLOSING,
+                wsproto.connection.ConnectionState.CLOSED,
+            }:
+                event = wsproto.events.CloseConnection(code, reason)
+                data = self.connection.send(event)
+                with self._write_lock, contextlib.suppress(httpcore2.WriteError):
+                    self.stream.write(data)
+        finally:
+            if watchdog is not None:
+                watchdog.cancel()
+            self.stream.close()
 
     def _background_receive(self, max_bytes: int) -> None:
         """
@@ -532,10 +545,7 @@ class WebSocketSession:
         partial_message_size = 0
         try:
             while not self._should_close.is_set():
-                try:
-                    data = self._wait_until_closed(self._read_stream, max_bytes)
-                except httpcore2.ReadTimeout:
-                    continue
+                data = self._wait_until_closed(self._read_stream, max_bytes)
                 self.connection.receive_data(data)
                 for event in self.connection.events():
                     if isinstance(event, wsproto.events.Ping):
@@ -1074,18 +1084,21 @@ class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
         import httpcore2
 
         self._should_close.set()
-        if self.connection.state not in {
-            wsproto.connection.ConnectionState.LOCAL_CLOSING,
-            wsproto.connection.ConnectionState.CLOSED,
-        }:
-            event = wsproto.events.CloseConnection(code, reason)
-            data = self.connection.send(event)
-            try:
-                async with self._write_lock:
-                    await self.stream.write(data, timeout=self._close_timeout_seconds)
-            except (httpcore2.WriteError, httpcore2.WriteTimeout):
-                pass
-        await self.stream.aclose()
+        try:
+            if self.connection.state not in {
+                wsproto.connection.ConnectionState.LOCAL_CLOSING,
+                wsproto.connection.ConnectionState.CLOSED,
+            }:
+                event = wsproto.events.CloseConnection(code, reason)
+                data = self.connection.send(event)
+                try:
+                    async with self._write_lock:
+                        await self.stream.write(data, timeout=self._close_timeout_seconds)
+                except (httpcore2.WriteError, httpcore2.WriteTimeout):
+                    pass
+        finally:
+            with anyio.CancelScope(shield=True):
+                await self.stream.aclose()
 
     async def _background_receive(self, max_bytes: int) -> None:
         """
