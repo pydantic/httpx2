@@ -315,7 +315,7 @@ class AsyncTunnelHTTPConnection(AsyncConnectionInterface):
                 server_hostname = request.extensions.get("sni_hostname") or self._remote_origin.host.decode("ascii")
                 kwargs = {
                     "ssl_context": ssl_context,
-                    "server_hostname": server_hostname,
+                    "server_hostname": server_hostname.removesuffix("."),
                     "timeout": timeout,
                 }
                 async with Trace("start_tls", logger, request, kwargs) as trace:

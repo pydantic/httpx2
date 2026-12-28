@@ -1,3 +1,5 @@
+from typing import Any
+
 import pytest
 
 import httpcore2
@@ -263,3 +265,25 @@ async def test_socks5_credentials_too_large() -> None:
         with pytest.raises(httpcore2.LocalProtocolError):
             await pool.request("GET", "https://example.com/")
         assert not pool.connections
+
+
+@pytest.mark.anyio
+async def test_socks5_trailing_dot_is_only_removed_for_tls() -> None:
+    events: dict[str, dict[str, Any]] = {}
+
+    async def trace(name: str, info: dict[str, Any]) -> None:
+        events[name] = info
+
+    proxy = httpcore2.Proxy("socks5://localhost:8080/")
+    network_backend = httpcore2.AsyncMockBackend(
+        [
+            b"\x05\x00",
+            b"\x05\x00\x00\x01\xff\x00\x00\x01\x00\x50",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+        ]
+    )
+    async with httpcore2.AsyncConnectionPool(proxy=proxy, network_backend=network_backend) as pool:
+        await pool.request("GET", "https://example.com./", extensions={"trace": trace})
+
+    assert events["socks.setup_socks5_connection.started"]["host"] == "example.com."
+    assert events["socks.start_tls.started"]["server_hostname"] == "example.com"

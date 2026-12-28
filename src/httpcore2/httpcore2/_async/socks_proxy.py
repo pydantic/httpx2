@@ -248,9 +248,10 @@ class AsyncSocks5Connection(AsyncConnectionInterface):
                         )
                         ssl_context.set_alpn_protocols(alpn_protocols)
 
+                        server_hostname = sni_hostname or self._remote_origin.host.decode("ascii")
                         kwargs = {
                             "ssl_context": ssl_context,
-                            "server_hostname": sni_hostname or self._remote_origin.host.decode("ascii"),
+                            "server_hostname": server_hostname.removesuffix("."),
                             "timeout": timeout,
                         }
                         async with Trace("start_tls", logger, request, kwargs) as trace:
