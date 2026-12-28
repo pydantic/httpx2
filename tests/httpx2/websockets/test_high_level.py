@@ -158,12 +158,14 @@ class _FakeSocket:
 
 def test_sync_close_shuts_down_socket_when_write_stalls() -> None:
     sock = _FakeSocket()
+    reading = threading.Event()
 
     class StallingStream(NetworkStream):
         def __init__(self) -> None:
             self._closed = threading.Event()
 
         def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            reading.set()
             self._closed.wait()
             return b""
 
@@ -178,7 +180,7 @@ def test_sync_close_shuts_down_socket_when_write_stalls() -> None:
             return sock if info == "socket" else None
 
     with WebSocketSession(StallingStream(), close_timeout_seconds=0.1):
-        pass
+        reading.wait(2)
 
     assert sock.shut_down.is_set()
 
@@ -211,12 +213,14 @@ def test_sync_close_shuts_down_socket_when_background_write_holds_lock() -> None
 
 def test_sync_close_without_timeout_skips_watchdog() -> None:
     sock = _FakeSocket()
+    reading = threading.Event()
 
     class SimpleStream(NetworkStream):
         def __init__(self) -> None:
             self._closed = threading.Event()
 
         def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            reading.set()
             self._closed.wait()
             return b""
 
@@ -229,7 +233,7 @@ def test_sync_close_without_timeout_skips_watchdog() -> None:
             return sock if info == "socket" else None
 
     with WebSocketSession(SimpleStream(), close_timeout_seconds=None):
-        pass
+        reading.wait(2)
 
     assert not sock.shut_down.is_set()
 
