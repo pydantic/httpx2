@@ -3,7 +3,7 @@ from __future__ import annotations
 import ssl
 import sys
 import types
-from collections.abc import AsyncGenerator, AsyncIterable, Iterable
+from collections.abc import AsyncIterable, AsyncIterator, Iterable
 from typing import Self
 
 from .._backends.auto import AutoBackend
@@ -12,7 +12,6 @@ from .._exceptions import ConnectionNotAvailable, UnsupportedProtocol
 from .._models import Origin, Proxy, Request, Response
 from .._synchronization import AsyncEvent, AsyncShieldCancellation, AsyncThreadLock
 from .._types import SOCKET_OPTION
-from .._utils import safe_async_iterate
 from .connection import AsyncHTTPConnection
 from .interfaces import AsyncConnectionInterface, AsyncRequestInterface
 
@@ -131,6 +130,7 @@ class AsyncConnectionPool(AsyncRequestInterface):
                     keepalive_expiry=self._keepalive_expiry,
                     http1=self._http1,
                     http2=self._http2,
+                    retries=self._retries,
                     network_backend=self._network_backend,
                 )
             elif origin.scheme == b"http":
@@ -142,7 +142,11 @@ class AsyncConnectionPool(AsyncRequestInterface):
                     proxy_ssl_context=self._proxy.ssl_context,
                     remote_origin=origin,
                     keepalive_expiry=self._keepalive_expiry,
+                    retries=self._retries,
+                    local_address=self._local_address,
+                    uds=self._uds,
                     network_backend=self._network_backend,
+                    socket_options=self._socket_options,
                 )
             from .http_proxy import AsyncTunnelHTTPConnection
 
@@ -155,7 +159,11 @@ class AsyncConnectionPool(AsyncRequestInterface):
                 keepalive_expiry=self._keepalive_expiry,
                 http1=self._http1,
                 http2=self._http2,
+                retries=self._retries,
+                local_address=self._local_address,
+                uds=self._uds,
                 network_backend=self._network_backend,
+                socket_options=self._socket_options,
             )
 
         return AsyncHTTPConnection(
@@ -272,8 +280,7 @@ class AsyncConnectionPool(AsyncRequestInterface):
 
         # First we handle cleaning up any connections that are closed
         # or have expired their keep-alive, in a single pass. Reserved
-        # connections skip the expiry check: they were checked when assigned,
-        # and `has_expired()` on an idle connection probes the socket.
+        # connections skip the expiry check: they were checked when assigned.
         for connection in self._connections:
             reserved = connection in request_connections
             if connection.is_closed():
@@ -370,6 +377,8 @@ class AsyncConnectionPool(AsyncRequestInterface):
 
     async def _close_connections(self, closing: list[AsyncConnectionInterface]) -> None:
         # Close connections which have been removed from the pool.
+        if not closing:
+            return
         with AsyncShieldCancellation():
             for connection in closing:
                 await connection.aclose()
@@ -422,20 +431,22 @@ class PoolByteStream:
         self._pool = pool
         self._closed = False
 
-    async def __aiter__(self) -> AsyncGenerator[bytes]:
-        async with safe_async_iterate(self._stream) as iterator:
-            async for chunk in iterator:
-                yield chunk
+    def __aiter__(self) -> AsyncIterator[bytes]:
+        return self._stream.__aiter__()
 
     async def aclose(self) -> None:
         if not self._closed:
             self._closed = True
-            with AsyncShieldCancellation():
-                if hasattr(self._stream, "aclose"):
-                    await self._stream.aclose()
+            try:
+                with AsyncShieldCancellation():
+                    if hasattr(self._stream, "aclose"):
+                        await self._stream.aclose()
+            finally:
+                with self._pool._optional_thread_lock:
+                    self._pool._requests.remove(self._pool_request)
+                    closing = self._pool._assign_requests_to_connections()
 
-            with self._pool._optional_thread_lock:
-                self._pool._requests.remove(self._pool_request)
-                closing = self._pool._assign_requests_to_connections()
+                await self._pool._close_connections(closing)
 
-            await self._pool._close_connections(closing)
+
+AsyncConnectionPool.__module__ = "httpcore2"

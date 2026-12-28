@@ -135,7 +135,7 @@ class AsyncHTTPConnection(AsyncConnectionInterface):
 
                     kwargs = {
                         "ssl_context": ssl_context,
-                        "server_hostname": sni_hostname or self._origin.host.decode("ascii"),
+                        "server_hostname": (sni_hostname or self._origin.host.decode("ascii")).removesuffix("."),
                         "timeout": timeout,
                     }
                     async with Trace("start_tls", logger, request, kwargs) as trace:
@@ -207,3 +207,6 @@ class AsyncHTTPConnection(AsyncConnectionInterface):
         traceback: types.TracebackType | None = None,
     ) -> None:
         await self.aclose()
+
+
+AsyncHTTPConnection.__module__ = "httpcore2"

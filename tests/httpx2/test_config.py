@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import platform
 import ssl
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -79,6 +80,18 @@ def test_create_ssl_context_trust_env(
     assert (ca_der in context.get_ca_certs(binary_form=True)) is trust_env
 
 
+def test_default_ssl_context_linux_verify_flags(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+
+    context = httpx2.create_ssl_context()
+
+    expected = sys.version_info >= (3, 13)
+    assert bool(context.verify_flags & ssl.VERIFY_X509_PARTIAL_CHAIN) is expected
+    assert bool(context.verify_flags & ssl.VERIFY_X509_STRICT) is expected
+
+
 def test_create_ssl_context_verify_str(cert_pem_file: str) -> None:
     with pytest.warns(DeprecationWarning, match="`verify=<str>` is deprecated"):
         context = httpx2.create_ssl_context(verify=cert_pem_file)
@@ -149,6 +162,11 @@ def test_timeout_from_one_value_and_default() -> None:
 def test_timeout_missing_default() -> None:
     with pytest.raises(ValueError):
         httpx2.Timeout(pool=60.0)
+
+
+def test_timeout_from_unsupported_type() -> None:
+    with pytest.raises(TypeError, match="got <class 'object'>"):
+        httpx2.Timeout(object())  # type: ignore[arg-type]
 
 
 def test_timeout_from_tuple() -> None:

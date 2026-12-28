@@ -40,13 +40,27 @@ def test_get(server: TestServer) -> None:
     [
         pytest.param("invalid://example.org", id="scheme-not-http(s)"),
         pytest.param("://example.org", id="no-scheme"),
-        pytest.param("http://", id="no-host"),
     ],
 )
 def test_get_invalid_url(server: TestServer, url: str) -> None:
     with httpx2.Client() as client:
         with pytest.raises((httpx2.UnsupportedProtocol, httpx2.LocalProtocolError)):
             client.get(url)
+
+
+@pytest.mark.parametrize("url", ["http://", "https:/example.org"])
+@pytest.mark.parametrize("base_url", ["", "https://www.example.com/"])
+def test_get_url_with_scheme_and_no_host(base_url: str, url: str) -> None:
+    with httpx2.Client(base_url=base_url) as client:
+        with pytest.raises(httpx2.InvalidURL, match="URL has a scheme but no host"):
+            client.get(url)
+
+
+def test_url_with_no_host_error_hides_password() -> None:
+    with httpx2.Client() as client:
+        with pytest.raises(httpx2.InvalidURL) as exc_info:
+            client.get("https://user:secret@")
+    assert "secret" not in str(exc_info.value)
 
 
 def test_build_request(server: TestServer) -> None:
@@ -277,10 +291,12 @@ def test_context_managed_transport() -> None:
 
 
 def test_context_managed_transport_and_mount() -> None:
+    events: list[str] = []
+
     class Transport(httpx2.BaseTransport):
         def __init__(self, name: str) -> None:
             self.name: str = name
-            self.events: list[str] = []
+            self.events = events
 
         def close(self) -> None:
             # The base implementation of httpx2.BaseTransport just
@@ -308,20 +324,82 @@ def test_context_managed_transport_and_mount() -> None:
     with httpx2.Client(transport=transport, mounts={"http://www.example.org": mounted}):
         pass
 
-    assert transport.events == [
+    assert events == [
         "transport.__enter__",
-        "transport.close",
-        "transport.__exit__",
-    ]
-    assert mounted.events == [
         "mounted.__enter__",
         "mounted.close",
         "mounted.__exit__",
+        "transport.close",
+        "transport.__exit__",
     ]
+
+
+class FailingTransport(httpx2.BaseTransport):
+    def __init__(self) -> None:
+        self.close_count = 0
+
+    def close(self) -> None:
+        self.close_count += 1
+        raise RuntimeError("failed to close")
+
+
+def test_exit_closes_every_transport_when_they_fail() -> None:
+    transport, mounted = FailingTransport(), FailingTransport()
+    with pytest.raises(RuntimeError, match="failed to close"):
+        with httpx2.Client(transport=transport, mounts={"http://a": mounted}):
+            pass
+    assert (transport.close_count, mounted.close_count) == (1, 1)
+
+
+def test_close_closes_every_transport_when_they_fail() -> None:
+    transport, mounted = FailingTransport(), FailingTransport()
+    with pytest.raises(RuntimeError, match="failed to close"):
+        httpx2.Client(transport=transport, mounts={"http://a": mounted}).close()
+    assert (transport.close_count, mounted.close_count) == (1, 1)
+
+
+def test_failing_to_open_a_transport_closes_the_others_once() -> None:
+    class Transport(httpx2.BaseTransport):
+        close_count = 0
+
+        def close(self) -> None:
+            self.close_count += 1
+
+    class UnopenableTransport(httpx2.BaseTransport):
+        def __enter__(self) -> Self:
+            raise RuntimeError("failed to open")
+
+    transport = Transport()
+    client = httpx2.Client(transport=transport, mounts={"http://a": UnopenableTransport()})
+    with pytest.raises(RuntimeError, match="failed to open"):
+        client.__enter__()
+    assert transport.close_count == 1
+
+    client.close()
+    assert transport.close_count == 1
 
 
 def hello_world(request: httpx2.Request) -> httpx2.Response:
     return httpx2.Response(200, text="Hello, world!")
+
+
+def test_elapsed_is_set_for_a_preloaded_response() -> None:
+    with httpx2.Client(transport=httpx2.MockTransport(hello_world)) as client:
+        response = client.get("http://example.com")
+
+    assert response.elapsed >= timedelta(0)
+
+
+def test_elapsed_set_by_the_transport_is_kept() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        response = httpx2.Response(200)
+        response.elapsed = timedelta(seconds=3)
+        return response
+
+    with httpx2.Client(transport=httpx2.MockTransport(handler)) as client:
+        response = client.get("http://example.com")
+
+    assert response.elapsed == timedelta(seconds=3)
 
 
 def test_client_closed_state_using_implicit_open() -> None:
@@ -402,6 +480,10 @@ def test_mounted_transport() -> None:
     assert response.json() == {"app": "unmounted"}
 
     response = client.get("custom://www.example.com")
+    assert response.status_code == 200
+    assert response.json() == {"app": "mounted"}
+
+    response = client.get("custom:///path")
     assert response.status_code == 200
     assert response.json() == {"app": "mounted"}
 

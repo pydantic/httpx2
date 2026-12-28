@@ -105,6 +105,16 @@ def test_gzip_file_content() -> None:
             assert request.read() == content[4:]
 
 
+def test_non_rewindable_gzip_file_content() -> None:
+    read_fd, write_fd = os.pipe()
+    with os.fdopen(read_fd, "rb") as raw:
+        with os.fdopen(write_fd, "wb") as writer:
+            writer.write(gzip.compress(b"0123456789"))
+        with gzip.GzipFile(fileobj=raw, mode="rb") as file:
+            with pytest.raises(io.UnsupportedOperation):
+                httpx2.Request("POST", "https://www.example.com/", content=file)
+
+
 def test_non_seekable_file_content() -> None:
     read_fd, write_fd = os.pipe()
     with os.fdopen(read_fd, "rb") as file:
@@ -214,6 +224,28 @@ async def test_aiterator_content() -> None:
         "Transfer-Encoding": "chunked",
     }
     assert content == b"Hello, world!"
+
+
+@pytest.mark.anyio
+async def test_non_generator_aiterator_content() -> None:
+    class Body:
+        chunks = iter([b"Hello, ", b"world!"])
+
+        def __aiter__(self) -> AsyncIterator[bytes]:
+            return self
+
+        async def __anext__(self) -> bytes:
+            try:
+                return next(self.chunks)
+            except StopIteration:
+                raise StopAsyncIteration
+
+    request = httpx2.Request(method, url, content=Body())
+    assert isinstance(request.stream, AsyncIterable)
+    assert b"".join([part async for part in request.stream]) == b"Hello, world!"
+
+    with pytest.raises(httpx2.StreamConsumed):
+        [part async for part in request.stream]
 
 
 @pytest.mark.anyio

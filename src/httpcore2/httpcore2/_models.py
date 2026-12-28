@@ -99,6 +99,10 @@ DEFAULT_PORTS = {
 }
 
 
+def bracket_ipv6(host: bytes) -> bytes:
+    return b"[%b]" % host if b":" in host else host
+
+
 def include_request_headers(
     headers: list[tuple[bytes, bytes]],
     *,
@@ -110,9 +114,9 @@ def include_request_headers(
     if b"host" not in headers_set:
         default_port = DEFAULT_PORTS.get(url.scheme)
         if url.port is None or url.port == default_port:
-            header_value = url.host
+            header_value = bracket_ipv6(url.host)
         else:
-            header_value = b"%b:%d" % (url.host, url.port)
+            header_value = b"%b:%d" % (bracket_ipv6(url.host), url.port)
         headers = [(b"Host", header_value), *headers]
 
     if content is not None and b"content-length" not in headers_set and b"transfer-encoding" not in headers_set:
@@ -163,7 +167,7 @@ class Origin:
 
     def __str__(self) -> str:
         scheme = self.scheme.decode("ascii")
-        host = self.host.decode("ascii")
+        host = bracket_ipv6(self.host).decode("ascii")
         port = str(self.port)
         return f"{scheme}://{host}:{port}"
 
@@ -275,7 +279,7 @@ class URL:
             b"socks5": 1080,
             b"socks5h": 1080,
         }[self.scheme]
-        return Origin(scheme=self.scheme, host=self.host, port=self.port or default_port)
+        return Origin(scheme=self.scheme, host=self.host, port=default_port if self.port is None else self.port)
 
     def __eq__(self, other: object) -> bool:
         return (
@@ -288,8 +292,8 @@ class URL:
 
     def __bytes__(self) -> bytes:
         if self.port is None:
-            return b"%b://%b%b" % (self.scheme, self.host, self.target)
-        return b"%b://%b:%d%b" % (self.scheme, self.host, self.port, self.target)
+            return b"%b://%b%b" % (self.scheme, bracket_ipv6(self.host), self.target)
+        return b"%b://%b:%d%b" % (self.scheme, bracket_ipv6(self.host), self.port, self.target)
 
     def __repr__(self) -> str:
         return (
@@ -480,3 +484,10 @@ class Proxy:
             self.headers = [(b"Proxy-Authorization", authorization), *self.headers]
         else:
             self.auth = None
+
+
+Origin.__module__ = "httpcore2"
+URL.__module__ = "httpcore2"
+Request.__module__ = "httpcore2"
+Response.__module__ = "httpcore2"
+Proxy.__module__ = "httpcore2"

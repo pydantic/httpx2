@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import io
 import sys
 import tracemalloc
@@ -55,6 +56,20 @@ def test_zlib() -> None:
     assert response.content == body
 
 
+@pytest.mark.anyio
+async def test_deflate_stream_with_leading_empty_chunk() -> None:
+    body = b"test 123"
+    compressor = zlib.compressobj(9, zlib.DEFLATED, -zlib.MAX_WBITS)
+    compressed_body = compressor.compress(body) + compressor.flush()
+
+    async def raw() -> AsyncIterator[bytes]:
+        yield b""
+        yield compressed_body
+
+    response = httpx2.Response(200, headers=[(b"Content-Encoding", b"deflate")], content=raw())
+    assert await response.aread() == body
+
+
 def test_gzip() -> None:
     body = b"test 123"
     compressor = zlib.compressobj(9, zlib.DEFLATED, zlib.MAX_WBITS | 16)
@@ -94,6 +109,75 @@ def test_decoding_bounds_peak_memory(wbits: int) -> None:
 
     assert total == decoded_size
     assert peak < decoded_size // 8
+
+
+def test_gzip_zero_padding() -> None:
+    content = gzip.compress(b"hello") + b"\x00"
+    response = httpx2.Response(200, headers={"Content-Encoding": "gzip"}, content=content)
+    assert response.content == b"hello"
+
+
+@pytest.mark.parametrize("padding", [b"", b"\x00" * 2048], ids=["unpadded", "zero-padded"])
+def test_gzip_multimember(padding: bytes) -> None:
+    first = gzip.compress(b"hello ")
+    second = gzip.compress(b"world")
+    headers = {"Content-Encoding": "gzip"}
+
+    response = httpx2.Response(200, headers=headers, content=first + padding + second + padding)
+    assert response.content == b"hello world"
+
+    chunks = [first, padding, padding + second[:1], second[1:], padding]
+    response = httpx2.Response(200, headers=headers, content=iter(chunks))
+    assert response.read() == b"hello world"
+
+
+@pytest.mark.parametrize("prefix", [b"", gzip.compress(b"first")], ids=["single", "concatenated"])
+def test_gzip_truncated_member(prefix: bytes) -> None:
+    compressed = prefix + gzip.compress(b"last")[:-1]
+    with pytest.raises(httpx2.DecodingError, match="Gzip data is incomplete"):
+        httpx2.Response(200, headers={"Content-Encoding": "gzip"}, content=compressed)
+
+
+def test_gzip_many_empty_members() -> None:
+    body = b"x" * 4096
+    compressed = gzip.compress(b"") * 1000 + gzip.compress(body, compresslevel=0) + gzip.compress(b"end")
+    response = httpx2.Response(200, headers={"Content-Encoding": "gzip"}, content=compressed)
+    assert response.content == body + b"end"
+
+
+def test_zstd_many_empty_frames() -> None:
+    body = b"x" * 4096
+    compressed = zstd.compress(b"") * 50000 + zstd.compress(body) + zstd.compress(b"end")
+    response = httpx2.Response(200, headers={"Content-Encoding": "zstd"}, content=compressed)
+    assert response.content == body + b"end"
+
+
+@pytest.mark.parametrize(
+    ("encoding", "wbits"),
+    [
+        (b"gzip", zlib.MAX_WBITS | 16),
+        (b"deflate", zlib.MAX_WBITS),
+        (b"deflate", -zlib.MAX_WBITS),
+    ],
+)
+@pytest.mark.parametrize("same_chunk", [True, False])
+def test_zlib_trailing_garbage_raises_decoding_error(encoding: bytes, wbits: int, same_chunk: bool) -> None:
+    compressor = zlib.compressobj(9, zlib.DEFLATED, wbits)
+    compressed = compressor.compress(b"hello") + compressor.flush()
+    trailer = b"\x00invalid"
+
+    chunks = [compressed + trailer] if same_chunk else [compressed, trailer]
+    response = httpx2.Response(200, headers=[(b"Content-Encoding", encoding)], content=iter([*chunks, b"unread"]))
+    with pytest.raises(httpx2.DecodingError):
+        response.read()
+    assert response.num_bytes_downloaded == len(compressed) + len(trailer)
+
+
+@pytest.mark.parametrize("wbits", [zlib.MAX_WBITS, -zlib.MAX_WBITS])
+def test_deflate_rejects_zero_padding(wbits: int) -> None:
+    content = zlib.compress(b"hello", wbits=wbits) + b"\x00"
+    with pytest.raises(httpx2.DecodingError):
+        httpx2.Response(200, headers={"Content-Encoding": "deflate"}, content=content)
 
 
 def test_brotli() -> None:
@@ -240,6 +324,12 @@ def test_multi() -> None:
     assert response.content == body
 
 
+def test_multi_gzip_deflate() -> None:
+    compressed = zlib.compress(gzip.compress(b"hello ") + gzip.compress(b"world"))
+    response = httpx2.Response(200, headers={"Content-Encoding": "gzip, deflate"}, content=compressed)
+    assert response.content == b"hello world"
+
+
 def test_multi_with_identity() -> None:
     body = b"test 123"
     compressed_body = b"\x8b\x03\x80test 123\x03"
@@ -298,6 +388,18 @@ def test_multi_decode_links_limit() -> None:
     headers = [(b"Content-Encoding", b", ".join([b"gzip"] * 6))]
     with pytest.raises(httpx2.DecodingError, match="Cannot apply more than 5 content encodings"):
         httpx2.Response(200, headers=headers, content=b"")
+
+
+@pytest.mark.anyio
+async def test_multi_decode_links_limit_keeps_raw_stream_readable() -> None:
+    async def body() -> AsyncIterator[bytes]:
+        yield b"raw"
+
+    headers = [(b"Content-Encoding", b", ".join([b"gzip"] * 6))]
+    response = httpx2.Response(200, headers=headers, content=body())
+    with pytest.raises(httpx2.DecodingError, match="Cannot apply more than 5 content encodings"):
+        await anext(response.aiter_bytes())
+    assert [chunk async for chunk in response.aiter_raw()] == [b"raw"]
 
 
 def test_multi_decode_links_limit_ignores_identity_and_unsupported() -> None:

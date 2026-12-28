@@ -6,7 +6,7 @@ import logging
 import time
 import warnings
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator, Iterator, Mapping
-from contextlib import asynccontextmanager, contextmanager, suppress
+from contextlib import AsyncExitStack, ExitStack, asynccontextmanager, contextmanager, suppress
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Self
 
@@ -52,7 +52,7 @@ from ._types import (
     SyncByteStream,
     TimeoutTypes,
 )
-from ._urls import URL, QueryParams
+from ._urls import URL, QueryParams, host_header
 from ._utils import URLPattern, get_environment_proxies
 
 if TYPE_CHECKING:
@@ -371,7 +371,9 @@ class BaseClient:
         to create the URL used for the outgoing request.
         """
         merge_url = URL(url)
-        if merge_url.is_relative_url:
+        if merge_url.scheme in ("http", "https") and not merge_url.host:
+            raise InvalidURL(f"URL has a scheme but no host: {merge_url!r}")
+        if not merge_url.scheme:
             # To merge URLs we always append to the base URL. To get this
             # behaviour correct we always ensure the base URL ends in a '/'
             # separator, and strip any leading '/' from the merge URL.
@@ -403,6 +405,8 @@ class BaseClient:
         Merge a headers argument together with any headers on the client,
         to create the headers used for the outgoing request.
         """
+        if headers is None:
+            return self.headers
         merged_headers = Headers(self.headers)
         merged_headers.update(headers)
         return merged_headers
@@ -526,15 +530,23 @@ class BaseClient:
                 # Strip Authorization headers when responses are redirected
                 # away from the origin. (Except for direct HTTP to HTTPS redirects.)
                 headers.pop("Authorization", None)
+            headers.pop("Proxy-Authorization", None)
 
             # Update the Host header.
-            headers["Host"] = url.netloc.decode("ascii")
+            headers["Host"] = host_header(url).decode("ascii")
 
         if method != request.method and method == "GET":
             # If we've switch to a 'GET' request, then strip any headers which
             # are only relevant to the request body.
-            headers.pop("Content-Length", None)
-            headers.pop("Transfer-Encoding", None)
+            for name in (
+                "Content-Encoding",
+                "Content-Language",
+                "Content-Length",
+                "Content-Location",
+                "Content-Type",
+                "Transfer-Encoding",
+            ):
+                headers.pop(name, None)
 
         # We should use the client cookie store to determine any cookie header,
         # rather than whatever was on the original outgoing request.
@@ -1073,6 +1085,9 @@ class Client(BaseClient):
 
         response.request = request
         response.stream = BoundSyncStream(response.stream, start=start)
+        if response.is_closed:
+            # A response that arrives closed never closes its stream, so its time is recorded here.
+            response.stream.elapsed = datetime.timedelta(seconds=time.perf_counter() - start)
         self.cookies.extract_cookies(response)
         response.default_encoding = self._default_encoding
 
@@ -1358,10 +1373,10 @@ class Client(BaseClient):
         if self._state != ClientState.CLOSED:
             self._state = ClientState.CLOSED
 
-            self._transport.close()
-            for transport in self._mounts.values():
-                if transport is not None:
-                    transport.close()
+            with ExitStack() as stack:
+                for transport in (self._transport, *self._mounts.values()):
+                    if transport is not None:
+                        stack.callback(transport.close)
 
     def __enter__(self) -> Self:
         if self._state != ClientState.UNOPENED:
@@ -1371,12 +1386,14 @@ class Client(BaseClient):
             }[self._state]
             raise RuntimeError(msg)
 
+        # Stay closed if a transport fails to open, since the others are then closed again.
+        self._state = ClientState.CLOSED
+        with ExitStack() as stack:
+            for transport in (self._transport, *self._mounts.values()):
+                if transport is not None:
+                    stack.enter_context(transport)
+            stack.pop_all()
         self._state = ClientState.OPENED
-
-        self._transport.__enter__()
-        for transport in self._mounts.values():
-            if transport is not None:
-                transport.__enter__()
         return self
 
     def __exit__(
@@ -1387,10 +1404,11 @@ class Client(BaseClient):
     ) -> None:
         self._state = ClientState.CLOSED
 
-        self._transport.__exit__(exc_type, exc_value, traceback)
-        for transport in self._mounts.values():
+        stack = ExitStack()
+        for transport in (self._transport, *self._mounts.values()):
             if transport is not None:
-                transport.__exit__(exc_type, exc_value, traceback)
+                stack.push(transport)
+        stack.__exit__(exc_type, exc_value, traceback)
 
 
 class AsyncClient(BaseClient):
@@ -1911,6 +1929,9 @@ class AsyncClient(BaseClient):
         assert isinstance(response.stream, AsyncByteStream)
         response.request = request
         response.stream = BoundAsyncStream(response.stream, start=start)
+        if response.is_closed:
+            # A response that arrives closed never closes its stream, so its time is recorded here.
+            response.stream.elapsed = datetime.timedelta(seconds=time.perf_counter() - start)
         self.cookies.extract_cookies(response)
         response.default_encoding = self._default_encoding
 
@@ -2196,10 +2217,10 @@ class AsyncClient(BaseClient):
         if self._state != ClientState.CLOSED:
             self._state = ClientState.CLOSED
 
-            await self._transport.aclose()
-            for proxy in self._mounts.values():
-                if proxy is not None:
-                    await proxy.aclose()
+            async with AsyncExitStack() as stack:
+                for transport in (self._transport, *self._mounts.values()):
+                    if transport is not None:
+                        stack.push_async_callback(transport.aclose)
 
     async def __aenter__(self) -> Self:
         if self._state != ClientState.UNOPENED:
@@ -2209,12 +2230,14 @@ class AsyncClient(BaseClient):
             }[self._state]
             raise RuntimeError(msg)
 
+        # Stay closed if a transport fails to open, since the others are then closed again.
+        self._state = ClientState.CLOSED
+        async with AsyncExitStack() as stack:
+            for transport in (self._transport, *self._mounts.values()):
+                if transport is not None:
+                    await stack.enter_async_context(transport)
+            stack.pop_all()
         self._state = ClientState.OPENED
-
-        await self._transport.__aenter__()
-        for proxy in self._mounts.values():
-            if proxy is not None:
-                await proxy.__aenter__()
         return self
 
     async def __aexit__(
@@ -2225,7 +2248,8 @@ class AsyncClient(BaseClient):
     ) -> None:
         self._state = ClientState.CLOSED
 
-        await self._transport.__aexit__(exc_type, exc_value, traceback)
-        for proxy in self._mounts.values():
-            if proxy is not None:
-                await proxy.__aexit__(exc_type, exc_value, traceback)
+        stack = AsyncExitStack()
+        for transport in (self._transport, *self._mounts.values()):
+            if transport is not None:
+                stack.push_async_exit(transport)
+        await stack.__aexit__(exc_type, exc_value, traceback)

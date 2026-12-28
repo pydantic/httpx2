@@ -162,7 +162,7 @@ class SyncStream(NetworkStream):
                 else:
                     self._sock.settimeout(timeout)
                     sock = ssl_context.wrap_socket(self._sock, server_hostname=server_hostname)
-            except BaseException as exc:  # pragma: no cover
+            except Exception as exc:  # pragma: no cover
                 self.close()
                 raise exc
         return SyncStream(sock)
@@ -207,13 +207,9 @@ class SyncBackend(NetworkBackend):
                 timeout,
                 source_address=source_address,
             )
-            try:
-                for option in socket_options:
-                    sock.setsockopt(*option)  # pragma: no cover
-                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            except BaseException as exc:  # pragma: no cover
-                sock.close()
-                raise exc
+            for option in socket_options:
+                sock.setsockopt(*option)  # pragma: no cover
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         return SyncStream(sock)
 
     def connect_unix_socket(
@@ -233,12 +229,11 @@ class SyncBackend(NetworkBackend):
         }
         with map_exceptions(exc_map):
             sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            try:
-                for option in socket_options:
-                    sock.setsockopt(*option)
-                sock.settimeout(timeout)
-                sock.connect(path)
-            except BaseException as exc:
-                sock.close()
-                raise exc
+            for option in socket_options:
+                sock.setsockopt(*option)
+            sock.settimeout(timeout)
+            sock.connect(path)
         return SyncStream(sock)
+
+
+SyncBackend.__module__ = "httpcore2"

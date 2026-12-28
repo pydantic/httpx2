@@ -25,6 +25,7 @@ from .base import AsyncNetworkBackend, AsyncNetworkStream
 class AnyIOStream(AsyncNetworkStream):
     def __init__(self, stream: anyio.abc.ByteStream) -> None:
         self._stream = stream
+        self._socket = stream.extra(anyio.abc.SocketAttribute.raw_socket, None)
 
     async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
         exc_map: dict[type[Exception], type[Exception]] = {
@@ -32,6 +33,7 @@ class AnyIOStream(AsyncNetworkStream):
             anyio.BrokenResourceError: ReadError,
             anyio.ClosedResourceError: ReadError,
             anyio.EndOfStream: ReadError,
+            ssl.SSLError: ReadError,
         }
         with map_exceptions(exc_map):
             with anyio.fail_after(timeout):
@@ -49,6 +51,7 @@ class AnyIOStream(AsyncNetworkStream):
             anyio.BrokenResourceError: WriteError,
             anyio.ClosedResourceError: WriteError,
             anyio.EndOfStream: WriteError,
+            ssl.SSLError: WriteError,
         }
         with map_exceptions(exc_map):
             with anyio.fail_after(timeout):
@@ -79,9 +82,10 @@ class AnyIOStream(AsyncNetworkStream):
                         standard_compatible=False,
                         server_side=False,
                     )
-            except BaseException as exc:  # pragma: no cover
-                await self.aclose()
-                raise exc
+            except BaseException:
+                with anyio.CancelScope(shield=True):
+                    await self.aclose()
+                raise
         return AnyIOStream(ssl_stream)
 
     def get_extra_info(self, info: str) -> Any:
@@ -92,10 +96,9 @@ class AnyIOStream(AsyncNetworkStream):
         if info == "server_addr":
             return self._stream.extra(anyio.abc.SocketAttribute.remote_address, None)
         if info == "socket":
-            return self._stream.extra(anyio.abc.SocketAttribute.raw_socket, None)
+            return self._socket
         if info == "is_readable":
-            sock = self._stream.extra(anyio.abc.SocketAttribute.raw_socket, None)
-            return is_socket_readable(sock)
+            return is_socket_readable(self._socket)
         return None
 
 
@@ -122,13 +125,9 @@ class AnyIOBackend(AsyncNetworkBackend):
                     remote_port=port,
                     local_host=local_address,
                 )
-            # By default TCP sockets opened in `asyncio` include TCP_NODELAY.
-            try:
+                # By default TCP sockets opened in `asyncio` include TCP_NODELAY.
                 for option in socket_options:
                     stream._raw_socket.setsockopt(*option)  # type: ignore[attr-defined] # pragma: no cover
-            except BaseException as exc:
-                await stream.aclose()
-                raise exc
         return AnyIOStream(stream)
 
     async def connect_unix_socket(
@@ -147,13 +146,12 @@ class AnyIOBackend(AsyncNetworkBackend):
         with map_exceptions(exc_map):
             with anyio.fail_after(timeout):
                 stream: anyio.abc.ByteStream = await anyio.connect_unix(path)
-            try:
                 for option in socket_options:
                     stream._raw_socket.setsockopt(*option)  # type: ignore[attr-defined] # pragma: no cover
-            except BaseException as exc:
-                await stream.aclose()
-                raise exc
         return AnyIOStream(stream)
 
     async def sleep(self, seconds: float) -> None:
         await anyio.sleep(seconds)  # pragma: no cover
+
+
+AnyIOBackend.__module__ = "httpcore2"
