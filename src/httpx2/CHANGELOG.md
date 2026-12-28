@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Added
 
 * Add a `close_timeout_seconds` parameter to `connect_ws`, `aconnect_ws`, `Client.websocket`, `AsyncClient.websocket`, and the WebSocket session classes. It bounds the closing handshake so a server that stops reading cannot block the client from finishing teardown. Defaults to 10 seconds; set it to `None` to wait without a deadline.
-  ([#PR](https://github.com/pydantic/httpx2/pull/PR))
+  ([#1443](https://github.com/pydantic/httpx2/pull/1443))
 
 ### Changed
 
