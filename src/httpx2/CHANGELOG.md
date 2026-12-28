@@ -20,7 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 * Allow pickling and copying `HTTPStatusError`, `StreamConsumed`, `StreamClosed`, `ResponseNotRead`, and `RequestNotRead`, so that raising them in a worker no longer breaks a `ProcessPoolExecutor`.
   ([#1448](https://github.com/pydantic/httpx2/pull/1448))
 * Raise `StreamConsumed` instead of sending an empty body when a request with an iterator body is sent again, such as on a 307 redirect.
-  ([#](https://github.com/pydantic/httpx2/pull/))
+  ([#1449](https://github.com/pydantic/httpx2/pull/1449))
 
 ## 2.18.3 (December 24th, 2026)
 
