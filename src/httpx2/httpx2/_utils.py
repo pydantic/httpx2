@@ -134,9 +134,10 @@ def peek_filelike_remaining_length(stream: Any) -> int | None:
     try:
         offset: int = stream.tell()
         length: int = stream.seek(0, os.SEEK_END)
-        stream.seek(offset)
     except (AttributeError, OSError):
         return None
+    # Outside the `try`: a gzip stream over a pipe can't rewind, and its data is already consumed.
+    stream.seek(offset)
 
     return max(0, length - offset)
 
