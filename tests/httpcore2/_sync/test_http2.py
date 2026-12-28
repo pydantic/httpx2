@@ -7,7 +7,6 @@ from tests.httpcore2 import concurrency
 import httpcore2
 
 
-
 def test_http2_connection() -> None:
     origin = httpcore2.Origin(b"https", b"example.com", 443)
     stream = httpcore2.MockStream(
@@ -40,7 +39,6 @@ def test_http2_connection() -> None:
         assert repr(conn) == "<HTTP2Connection ['https://example.com:443', IDLE, Request Count: 1]>"
 
 
-
 def test_http2_connection_closed() -> None:
     origin = httpcore2.Origin(b"https", b"example.com", 443)
     stream = httpcore2.MockStream(
@@ -68,7 +66,6 @@ def test_http2_connection_closed() -> None:
             conn.request("GET", "https://example.com/")
 
         assert not conn.is_available()
-
 
 
 def test_http2_response_closed_twice() -> None:
@@ -101,7 +98,6 @@ def test_http2_response_closed_twice() -> None:
         conn._response_closed(stream_id=1)
 
 
-
 def test_http2_connection_post_request() -> None:
     origin = httpcore2.Origin(b"https", b"example.com", 443)
     stream = httpcore2.MockStream(
@@ -131,7 +127,6 @@ def test_http2_connection_post_request() -> None:
         assert response.content == b"Hello, world!"
 
 
-
 def test_http2_connection_with_remote_protocol_error() -> None:
     """
     If a remote protocol error occurs, then no response will be returned,
@@ -142,7 +137,6 @@ def test_http2_connection_with_remote_protocol_error() -> None:
     with httpcore2.HTTP2Connection(origin=origin, stream=stream) as conn:
         with pytest.raises(httpcore2.RemoteProtocolError):
             conn.request("GET", "https://example.com/")
-
 
 
 def test_http2_connection_with_rst_stream() -> None:
@@ -186,7 +180,6 @@ def test_http2_connection_with_rst_stream() -> None:
             conn.request("GET", "https://example.com/")
         response = conn.request("GET", "https://example.com/")
         assert response.status == 200
-
 
 
 def test_http2_connection_with_goaway() -> None:
@@ -236,7 +229,6 @@ def test_http2_connection_with_goaway() -> None:
             conn.request("GET", "https://example.com/")
 
 
-
 def test_http2_connection_with_negative_flow_control_window() -> None:
     """A negative stream flow-control window must be awaited, not sent into.
 
@@ -272,7 +264,6 @@ def test_http2_connection_with_negative_flow_control_window() -> None:
         response = conn.request("POST", "https://example.com/", content=b"x" * 100_000)
         assert response.status == 200
         assert response.content == b"response"
-
 
 
 def test_http2_connection_with_flow_control() -> None:
@@ -341,7 +332,6 @@ class SlowServerStream(httpcore2.MockStream):
             data = data[9 + length :]
 
 
-
 def test_http2_connection_with_concurrent_uploads() -> None:
     """
     Two uploads exhaust the connection flow control window, and both wait for the
@@ -386,7 +376,6 @@ def test_http2_connection_with_concurrent_uploads() -> None:
             nursery.start_soon(upload)
 
 
-
 def test_http2_connection_attempt_close() -> None:
     """
     A connection can only be closed when it is idle.
@@ -419,7 +408,6 @@ def test_http2_connection_attempt_close() -> None:
             conn.request("GET", "https://example.com/")
 
 
-
 def test_http2_request_to_incorrect_origin() -> None:
     """
     A connection can only send requests to whichever origin it is connected to.
@@ -429,7 +417,6 @@ def test_http2_request_to_incorrect_origin() -> None:
     with httpcore2.HTTP2Connection(origin=origin, stream=stream) as conn:
         with pytest.raises(RuntimeError):
             conn.request("GET", "https://other.com/")
-
 
 
 def test_http2_request_without_host_header() -> None:
@@ -443,7 +430,6 @@ def test_http2_request_without_host_header() -> None:
         request = httpcore2.Request("GET", "https://example.com/")
         with pytest.raises(httpcore2.LocalProtocolError, match="Missing mandatory Host: header"):
             conn.handle_request(request)
-
 
 
 def test_http2_remote_max_streams_update() -> None:
@@ -495,7 +481,6 @@ def test_http2_remote_max_streams_update() -> None:
                 i += 1
 
 
-
 def test_http2_remote_max_streams_omitted() -> None:
     """
     When the server's initial SETTINGS frame omits MAX_CONCURRENT_STREAMS,
@@ -529,7 +514,6 @@ def test_http2_remote_max_streams_omitted() -> None:
                 assert response_b.read() == b"response b"
 
         assert conn.is_idle()
-
 
 
 @pytest.mark.parametrize("limits", [[1], [1, 2], [1, 100], [1, 2, 1]])

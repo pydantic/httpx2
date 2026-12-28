@@ -3,7 +3,6 @@ import pytest
 import httpcore2
 
 
-
 def test_http11_connection() -> None:
     origin = httpcore2.Origin(b"https", b"example.com", 443)
     stream = httpcore2.MockStream(
@@ -26,7 +25,6 @@ def test_http11_connection() -> None:
         assert not conn.has_expired()
         assert conn.is_connected()
         assert repr(conn) == "<HTTP11Connection ['https://example.com:443', IDLE, Request Count: 1]>"
-
 
 
 def test_http11_connection_unread_response() -> None:
@@ -55,7 +53,6 @@ def test_http11_connection_unread_response() -> None:
         assert repr(conn) == "<HTTP11Connection ['https://example.com:443', CLOSED, Request Count: 1]>"
 
 
-
 def test_http11_connection_with_remote_protocol_error() -> None:
     """
     If a remote protocol error occurs, then no response will be returned,
@@ -72,7 +69,6 @@ def test_http11_connection_with_remote_protocol_error() -> None:
         assert not conn.is_available()
         assert not conn.has_expired()
         assert repr(conn) == "<HTTP11Connection ['https://example.com:443', CLOSED, Request Count: 1]>"
-
 
 
 def test_http11_connection_with_incomplete_response() -> None:
@@ -98,7 +94,6 @@ def test_http11_connection_with_incomplete_response() -> None:
         assert not conn.is_available()
         assert not conn.has_expired()
         assert repr(conn) == "<HTTP11Connection ['https://example.com:443', CLOSED, Request Count: 1]>"
-
 
 
 def test_http11_connection_with_local_protocol_error() -> None:
@@ -129,7 +124,6 @@ def test_http11_connection_with_local_protocol_error() -> None:
         assert repr(conn) == "<HTTP11Connection ['https://example.com:443', CLOSED, Request Count: 1]>"
 
 
-
 def test_http11_connection_handles_one_active_request() -> None:
     """
     Attempting to send a request while one is already in-flight will raise
@@ -149,7 +143,6 @@ def test_http11_connection_handles_one_active_request() -> None:
         with conn.stream("GET", "https://example.com/"):
             with pytest.raises(httpcore2.ConnectionNotAvailable):
                 conn.request("GET", "https://example.com/")
-
 
 
 def test_http11_connection_attempt_close() -> None:
@@ -173,7 +166,6 @@ def test_http11_connection_attempt_close() -> None:
             assert response.content == b"Hello, world!"
 
 
-
 def test_http11_request_to_incorrect_origin() -> None:
     """
     A connection can only send requests to whichever origin it is connected to.
@@ -183,7 +175,6 @@ def test_http11_request_to_incorrect_origin() -> None:
     with httpcore2.HTTP11Connection(origin=origin, stream=stream) as conn:
         with pytest.raises(RuntimeError):
             conn.request("GET", "https://other.com/")
-
 
 
 def test_http11_expect_continue() -> None:
@@ -216,7 +207,6 @@ def test_http11_expect_continue() -> None:
         assert response.content == b"Hello, world!"
 
 
-
 def test_http11_upgrade_connection() -> None:
     """
     HTTP "101 Switching Protocols" indicates an upgraded connection.
@@ -247,7 +237,6 @@ def test_http11_upgrade_connection() -> None:
             network_stream = response.extensions["network_stream"]
             content = network_stream.read(max_bytes=1024)
             assert content == b"..."
-
 
 
 def test_http11_upgrade_with_trailing_data() -> None:
@@ -292,7 +281,6 @@ def test_http11_upgrade_with_trailing_data() -> None:
             network_stream.close()
 
 
-
 def test_http11_early_hints() -> None:
     """
     HTTP "103 Early Hints" is an interim response.
@@ -324,7 +312,6 @@ def test_http11_early_hints() -> None:
         )
         assert response.status == 200
         assert response.content == b"<html>Hello, world! ...</html>"
-
 
 
 def test_http11_header_sub_100kb() -> None:

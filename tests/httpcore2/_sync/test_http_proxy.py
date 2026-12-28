@@ -23,7 +23,6 @@ from httpcore2 import (
 from .test_connection import NeedsRetryBackend
 
 
-
 def test_proxy_forwarding() -> None:
     """
     Send an HTTP request via a proxy.
@@ -64,7 +63,6 @@ def test_proxy_forwarding() -> None:
         assert not proxy.connections[0].can_handle_request(Origin(b"http", b"other.com", 80))
         assert not proxy.connections[0].can_handle_request(Origin(b"https", b"example.com", 443))
         assert not proxy.connections[0].can_handle_request(Origin(b"https", b"other.com", 443))
-
 
 
 def test_proxy_tunneling() -> None:
@@ -111,7 +109,6 @@ def test_proxy_tunneling() -> None:
         assert not proxy.connections[0].can_handle_request(Origin(b"https", b"other.com", 443))
 
 
-
 def test_proxy_forwarding_to_ipv6_host() -> None:
     requests: list[Request] = []
 
@@ -125,7 +122,6 @@ def test_proxy_forwarding_to_ipv6_host() -> None:
 
     assert requests[0].url.target == b"http://[::1]:1234/"
     assert (b"Host", b"[::1]:1234") in requests[0].headers
-
 
 
 def test_proxy_tunneling_to_ipv6_host() -> None:
@@ -168,7 +164,6 @@ class HTTP1ThenHTTP2Backend(MockBackend):
         socket_options: Iterable[SOCKET_OPTION] | None = None,
     ) -> NetworkStream:
         return HTTP1ThenHTTP2Stream(list(self._buffer))
-
 
 
 def test_proxy_tunneling_http2() -> None:
@@ -221,7 +216,6 @@ def test_proxy_tunneling_http2() -> None:
         assert not proxy.connections[0].can_handle_request(Origin(b"https", b"other.com", 443))
 
 
-
 def test_proxy_tunneling_with_403() -> None:
     """
     Send an HTTPS request via a proxy.
@@ -265,7 +259,6 @@ class FailingTLSBackend(MockBackend):
         return FailingTLSStream(list(self._buffer))
 
 
-
 def test_proxy_tunneling_with_tls_failure() -> None:
     """
     A TLS failure after a successful CONNECT should not leave the connection in the pool.
@@ -276,7 +269,6 @@ def test_proxy_tunneling_with_tls_failure() -> None:
         with pytest.raises(ConnectError):
             pool.request("GET", "https://example.com/")
         assert not pool.connections
-
 
 
 def test_proxy_tunneling_with_auth() -> None:
@@ -308,7 +300,6 @@ def test_proxy_tunneling_with_auth() -> None:
         assert response.content == b"Hello, world!"
 
 
-
 def test_proxy_forwarding_retries() -> None:
     """
     The `retries` option is honored when connecting to a forwarding proxy.
@@ -331,7 +322,6 @@ def test_proxy_forwarding_retries() -> None:
         response = proxy.request("GET", "http://example.com/")
         assert response.status == 200
         assert response.content == b"Hello, world!"
-
 
 
 def test_proxy_tunneling_retries() -> None:
@@ -369,7 +359,6 @@ def test_proxy_headers() -> None:
     assert proxy.headers == [(b"Proxy-Authorization", b"Basic dXNlcm5hbWU6cGFzc3dvcmQ=")]
 
 
-
 @pytest.mark.parametrize(
     "method, target, forwarding_target",
     [
@@ -398,7 +387,6 @@ def test_proxy_forwarding_preserves_target_extension(
     assert extensions == expected_extensions
 
 
-
 def test_proxy_tunneling_preserves_target_extension() -> None:
     events: dict[str, list[dict[str, Any]]] = {}
 
@@ -424,7 +412,6 @@ def test_proxy_tunneling_preserves_target_extension() -> None:
     assert extensions == expected_extensions
 
 
-
 def test_proxy_forwarding_uses_proxy_tls_hostname() -> None:
     events: dict[str, dict[str, Any]] = {}
 
@@ -439,7 +426,6 @@ def test_proxy_forwarding_uses_proxy_tls_hostname() -> None:
 
     assert events["connection.start_tls.started"]["server_hostname"] == "localhost"
     assert extensions == expected_extensions
-
 
 
 @pytest.mark.parametrize(

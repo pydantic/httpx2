@@ -10,7 +10,6 @@ from tests.httpcore2 import concurrency
 import httpcore2
 
 
-
 def test_connection_pool_with_keepalive() -> None:
     """
     By default HTTP/1.1 requests should be returned to the connection pool.
@@ -83,7 +82,6 @@ def test_connection_pool_with_keepalive() -> None:
         assert repr(pool) == "<ConnectionPool [Requests: 0 active, 0 queued | Connections: 0 active, 1 idle]>"
 
 
-
 def test_connection_pool_with_close() -> None:
     """
     HTTP/1.1 requests that include a 'Connection: Close' header should
@@ -110,7 +108,6 @@ def test_connection_pool_with_close() -> None:
         assert response.content == b"Hello, world!"
         info = [repr(c) for c in pool.connections]
         assert info == []
-
 
 
 def test_connection_pool_with_http2() -> None:
@@ -166,7 +163,6 @@ def test_connection_pool_with_http2() -> None:
         assert info == ["<HTTPConnection ['https://example.com:443', HTTP/2, IDLE, Request Count: 2]>"]
 
 
-
 def test_connection_pool_with_http2_goaway() -> None:
     """
     Test a connection pool with HTTP/2 requests, that cleanly disconnects
@@ -215,7 +211,6 @@ def test_connection_pool_with_http2_goaway() -> None:
         ]
 
 
-
 def test_trace_request() -> None:
     """
     The 'trace' request extension allows for a callback function to inspect the
@@ -255,7 +250,6 @@ def test_trace_request() -> None:
         "http11.response_closed.started",
         "http11.response_closed.complete",
     ]
-
 
 
 def test_debug_request(caplog: pytest.LogCaptureFixture) -> None:
@@ -325,7 +319,6 @@ def test_debug_request(caplog: pytest.LogCaptureFixture) -> None:
     ]
 
 
-
 def test_connection_pool_with_http_exception() -> None:
     """
     HTTP/1.1 requests that result in an exception during the connection should
@@ -360,7 +353,6 @@ def test_connection_pool_with_http_exception() -> None:
         "http11.response_closed.started",
         "http11.response_closed.complete",
     ]
-
 
 
 def test_connection_pool_probes_idle_socket_only_on_reuse() -> None:
@@ -409,7 +401,6 @@ def test_connection_pool_probes_idle_socket_only_on_reuse() -> None:
         ]
 
 
-
 def test_connection_pool_with_connect_exception() -> None:
     """
     HTTP/1.1 requests that result in an exception during connection should not
@@ -448,7 +439,6 @@ def test_connection_pool_with_connect_exception() -> None:
     ]
 
 
-
 def test_connection_pool_with_immediate_expiry() -> None:
     """
     Connection pools with keepalive_expiry=0.0 should immediately expire
@@ -480,7 +470,6 @@ def test_connection_pool_with_immediate_expiry() -> None:
         assert info == []
 
 
-
 def test_connection_pool_with_no_keepalive_connections_allowed() -> None:
     """
     When 'max_keepalive_connections=0' is used, IDLE connections should not
@@ -507,7 +496,6 @@ def test_connection_pool_with_no_keepalive_connections_allowed() -> None:
         assert response.content == b"Hello, world!"
         info = [repr(c) for c in pool.connections]
         assert info == []
-
 
 
 def test_connection_pool_closes_idle_connection_for_different_origin() -> None:
@@ -544,7 +532,6 @@ def test_connection_pool_closes_idle_connection_for_different_origin() -> None:
         assert response.status == 200
         info = [repr(c) for c in pool.connections]
         assert info == ["<HTTPConnection ['https://b.com:443', HTTP/1.1, IDLE, Request Count: 1]>"]
-
 
 
 def test_connection_pool_concurrency() -> None:
@@ -589,7 +576,6 @@ def test_connection_pool_concurrency() -> None:
             ]
 
 
-
 def test_connection_pool_concurrency_same_domain_closing() -> None:
     """
     HTTP/1.1 requests made in concurrency must not ever exceed the maximum number
@@ -624,7 +610,6 @@ def test_connection_pool_concurrency_same_domain_closing() -> None:
             assert len(item) == 1
             # Only a single request was sent on each connection.
             assert item[0] == "<HTTPConnection ['https://a.com:443', HTTP/1.1, ACTIVE, Request Count: 1]>"
-
 
 
 def test_connection_pool_concurrency_same_domain_keepalive() -> None:
@@ -671,7 +656,6 @@ def test_connection_pool_concurrency_same_domain_keepalive() -> None:
     assert repr(pool) == "<ConnectionPool [Requests: 0 active, 0 queued | Connections: 0 active, 0 idle]>"
 
 
-
 def test_unsupported_protocol() -> None:
     with httpcore2.ConnectionPool() as pool:
         with pytest.raises(httpcore2.UnsupportedProtocol):
@@ -679,7 +663,6 @@ def test_unsupported_protocol() -> None:
 
         with pytest.raises(httpcore2.UnsupportedProtocol):
             pool.request("GET", "://www.example.com/")
-
 
 
 def test_connection_pool_closed_while_request_in_flight() -> None:
@@ -708,7 +691,6 @@ def test_connection_pool_closed_while_request_in_flight() -> None:
                 response.read()
 
 
-
 def test_connection_pool_timeout() -> None:
     """
     Ensure that exceeding max_connections can cause a request to timeout.
@@ -731,7 +713,6 @@ def test_connection_pool_timeout() -> None:
             with pytest.raises(httpcore2.PoolTimeout):
                 extensions = {"timeout": {"pool": 0.0001}}
                 pool.request("GET", "https://example.com/", extensions=extensions)
-
 
 
 def test_connection_pool_timeout_zero() -> None:
@@ -783,7 +764,6 @@ def test_connection_pool_timeout_zero() -> None:
 
         assert response.status == 200
         assert response.content == b"Hello, world!"
-
 
 
 def test_http11_upgrade_connection() -> None:
@@ -839,7 +819,6 @@ def test_http11_upgrade_connection() -> None:
     ]
 
 
-
 def test_connection_pool_assigns_released_connection_to_one_queued_request() -> None:
     """
     A released connection must be handed to exactly one queued request.
@@ -880,7 +859,6 @@ def test_connection_pool_assigns_released_connection_to_one_queued_request() -> 
     # Exactly two passes per request: one when it is queued, one when it
     # releases its connection.
     assert CountingPool.assign_passes == 2 * 10
-
 
 
 def test_connection_pool_multiplexes_idle_http2_connection_within_a_pass() -> None:

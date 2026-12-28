@@ -6,12 +6,10 @@ from pytest_httpbin.serve import Server
 import httpcore2
 
 
-
 def test_request(httpbin: Server) -> None:
     with httpcore2.ConnectionPool() as pool:
         response = pool.request("GET", httpbin.url)
         assert response.status == 200
-
 
 
 def test_ssl_request(httpbin_secure: Server) -> None:
@@ -21,7 +19,6 @@ def test_ssl_request(httpbin_secure: Server) -> None:
     with httpcore2.ConnectionPool(ssl_context=ssl_context) as pool:
         response = pool.request("GET", httpbin_secure.url)
         assert response.status == 200
-
 
 
 def test_extra_info(httpbin_secure: Server) -> None:
