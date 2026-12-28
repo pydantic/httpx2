@@ -244,15 +244,11 @@ wheels = [
 
 [[package]]
 name = "anyio"
-version = "4.15.1"
-source = { registry = "https://pypi.org/simple" }
+version = "4.16.0.post29"
+source = { git = "https://github.com/agronholm/anyio?rev=5e317947a367ddfedb774b40f4a0069b64b309f7#5e317947a367ddfedb774b40f4a0069b64b309f7" }
 dependencies = [
     { name = "idna" },
     { name = "typing-extensions", version = "4.16.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/a9/d2/f4d173e22df740bc37b1db102b386ba719b66e95b0f0d751f556b387e6d2/anyio-4.15.1.tar.gz", hash = "sha256:9f28306018cbd6d329e64a36d58256edff76dd996fe423bc957326e578b82a94", size = 276966, upload-time = "2026-09-05T10:42:39.44Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/12/b8/4bd346e22b28902df4d651910f5242c28d84e4a5c2435ca5c3f797ed7e2e/anyio-4.15.1-py3-none-any.whl", hash = "sha256:6152fdbbf9a77fdec97731721bebf7c4c44f7c29b424b0065826173efc7ed101", size = 132079, upload-time = "2026-09-05T10:42:37.923Z" },
 ]
 
 [[package]]
@@ -1359,7 +1355,7 @@ trio = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anyio", marker = "extra == 'asyncio'", specifier = ">=4.5.0,<5.0" },
+    { name = "anyio", marker = "extra == 'asyncio'", git = "https://github.com/agronholm/anyio?rev=5e317947a367ddfedb774b40f4a0069b64b309f7" },
     { name = "h11", specifier = ">=0.16" },
     { name = "h2", marker = "extra == 'http2'", specifier = ">=3,<5" },
     { name = "socksio", marker = "extra == 'socks'", specifier = "==1.*" },
@@ -1405,7 +1401,7 @@ zstd = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anyio", marker = "sys_platform != 'emscripten'", specifier = ">=4.10" },
+    { name = "anyio", marker = "sys_platform != 'emscripten'", git = "https://github.com/agronholm/anyio?rev=5e317947a367ddfedb774b40f4a0069b64b309f7" },
     { name = "backports-zstd", marker = "python_full_version < '3.14' and extra == 'zstd'", specifier = ">=1.0.0" },
     { name = "brotli", marker = "platform_python_implementation == 'CPython' and extra == 'brotli'", specifier = ">=1.2.0" },
     { name = "brotlicffi", marker = "platform_python_implementation != 'CPython' and extra == 'brotli'", specifier = ">=1.2.0.2" },

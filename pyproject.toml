@@ -9,6 +9,8 @@ exclude-newer-package = { certifi = "2026-10-21T00:00:00Z" }
 members = ["src/httpx2", "src/httpcore2"]
 
 [tool.uv.sources]
+# Needed until the release after 4.16.0: https://github.com/agronholm/anyio/issues/1480
+anyio = { git = "https://github.com/agronholm/anyio", rev = "5e317947a367ddfedb774b40f4a0069b64b309f7" }
 httpcore2 = { workspace = true }
 httpx2 = { workspace = true }
 
