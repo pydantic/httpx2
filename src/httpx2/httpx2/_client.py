@@ -1532,7 +1532,6 @@ class AsyncClient(BaseClient):
         if mounts is not None:
             self._mounts.update({URLPattern(key): transport for key, transport in mounts.items()})
         self._mounts = dict(sorted(self._mounts.items()))
-        self._exit_stack = AsyncExitStack()
 
     def _init_transport(
         self,
@@ -2228,13 +2227,14 @@ class AsyncClient(BaseClient):
             }[self._state]
             raise RuntimeError(msg)
 
-        self._state = ClientState.OPENED
-
+        # Stay closed if a transport fails to open, since the others are then closed again.
+        self._state = ClientState.CLOSED
         async with AsyncExitStack() as stack:
             for transport in (self._transport, *self._mounts.values()):
                 if transport is not None:
                     await stack.enter_async_context(transport)
-            self._exit_stack = stack.pop_all()
+            stack.pop_all()
+        self._state = ClientState.OPENED
         return self
 
     async def __aexit__(
@@ -2245,4 +2245,8 @@ class AsyncClient(BaseClient):
     ) -> None:
         self._state = ClientState.CLOSED
 
-        await self._exit_stack.__aexit__(exc_type, exc_value, traceback)
+        stack = AsyncExitStack()
+        for transport in (self._transport, *self._mounts.values()):
+            if transport is not None:
+                stack.push_async_exit(transport)
+        await stack.__aexit__(exc_type, exc_value, traceback)
