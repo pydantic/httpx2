@@ -186,7 +186,10 @@ def test_response_default_to_utf8_encoding() -> None:
     assert response.encoding == "utf-8"
 
 
-@pytest.mark.parametrize("charset", ["invalid-codec-name", "utf-7", "utf7", "unicode-1-1-utf-7"])
+@pytest.mark.parametrize(
+    "charset",
+    ["invalid-codec-name", "utf-7", "utf7", "unicode-1-1-utf-7", "punycode", "idna"],
+)
 def test_response_fallback_to_utf8_encoding(charset: str) -> None:
     headers = {"Content-Type": f"text/plain; charset={charset}"}
     content = "おはようございます。".encode()

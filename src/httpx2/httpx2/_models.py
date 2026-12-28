@@ -73,8 +73,9 @@ _T = TypeVar("_T")
 
 def _is_supported_charset(encoding: str) -> bool:
     try:
-        # Use the canonical name so UTF-7 aliases also require explicit opt-in.
-        return codecs.lookup(encoding).name != "utf-7"
+        # Use the canonical name so aliases resolve too. UTF-7 requires explicit
+        # opt-in; `punycode` and `idna` are hostname encodings, not text charsets.
+        return codecs.lookup(encoding).name not in ("utf-7", "punycode", "idna")
     except LookupError:
         return False
 
