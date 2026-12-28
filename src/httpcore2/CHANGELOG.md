@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   ([#1226](https://github.com/pydantic/httpx2/pull/1226))
 * Release the pool request when closing a response is cancelled, so that a waiting request gets the connection slot.
   ([#1447](https://github.com/pydantic/httpx2/pull/1447))
+* Connect over TLS to hosts with a trailing dot, such as `https://example.com./`, instead of failing certificate verification.
+  ([#1007](https://github.com/pydantic/httpx2/pull/1007))
 
 ## 2.18.3 (December 24th, 2026)
 

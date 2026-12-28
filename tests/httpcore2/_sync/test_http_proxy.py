@@ -411,7 +411,11 @@ def test_proxy_forwarding_uses_proxy_tls_hostname() -> None:
 
 @pytest.mark.parametrize(
     "sni_extensions, expected_hostname",
-    [({}, "192.0.2.1"), ({"sni_hostname": "example.com"}, "example.com")],
+    [
+        ({}, "192.0.2.1"),
+        ({"sni_hostname": "example.com"}, "example.com"),
+        ({"sni_hostname": "example.com."}, "example.com"),
+    ],
 )
 def test_proxy_tunneling_respects_sni_hostname(sni_extensions: dict[str, str], expected_hostname: str) -> None:
     events: dict[str, dict[str, Any]] = {}

@@ -20,7 +20,6 @@ from .._models import URL, Origin, Request, Response, enforce_bytes, enforce_url
 from .._ssl import default_ssl_context
 from .._synchronization import AsyncLock
 from .._trace import Trace
-from .._utils import tls_server_hostname
 from .connection import RETRIES_BACKOFF_FACTOR, exponential_backoff
 from .connection_pool import AsyncConnectionPool
 from .http11 import AsyncHTTP11Connection
@@ -249,9 +248,10 @@ class AsyncSocks5Connection(AsyncConnectionInterface):
                         )
                         ssl_context.set_alpn_protocols(alpn_protocols)
 
+                        server_hostname = sni_hostname or self._remote_origin.host.decode("ascii")
                         kwargs = {
                             "ssl_context": ssl_context,
-                            "server_hostname": tls_server_hostname(sni_hostname, self._remote_origin.host),
+                            "server_hostname": server_hostname.removesuffix("."),
                             "timeout": timeout,
                         }
                         async with Trace("start_tls", logger, request, kwargs) as trace:

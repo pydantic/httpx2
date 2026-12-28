@@ -15,7 +15,6 @@ from .._ssl import default_ssl_context
 from .._synchronization import Lock
 from .._trace import Trace
 from .._types import SOCKET_OPTION
-from .._utils import tls_server_hostname
 from .http11 import HTTP11Connection
 from .interfaces import ConnectionInterface
 
@@ -136,7 +135,7 @@ class HTTPConnection(ConnectionInterface):
 
                     kwargs = {
                         "ssl_context": ssl_context,
-                        "server_hostname": tls_server_hostname(sni_hostname, self._origin.host),
+                        "server_hostname": (sni_hostname or self._origin.host.decode("ascii")).removesuffix("."),
                         "timeout": timeout,
                     }
                     with Trace("start_tls", logger, request, kwargs) as trace:
