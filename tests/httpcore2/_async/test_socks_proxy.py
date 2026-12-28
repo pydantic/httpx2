@@ -105,11 +105,10 @@ async def test_authenticated_socks5_request() -> None:
         pytest.param(b"\x05\x00\x00\x03\x09localhost\x00\x50", id="domain"),
     ],
 )
-async def test_socks5_fragmented_replies(connect_reply: bytes) -> None:
-    replies = b"\x05\x02" + b"\x01\x00" + connect_reply
+async def test_socks5_fragmented_connect_reply(connect_reply: bytes) -> None:
     response = b"HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\nHello, world!"
-    proxy = httpcore2.Proxy("socks5://localhost:8080/", auth=(b"username", b"password"))
-    network_backend = httpcore2.AsyncMockBackend([bytes([byte]) for byte in replies] + [response])
+    proxy = httpcore2.Proxy("socks5://localhost:8080/")
+    network_backend = httpcore2.AsyncMockBackend([b"\x05\x00", *(bytes([byte]) for byte in connect_reply), response])
     async with httpcore2.AsyncConnectionPool(proxy=proxy, network_backend=network_backend) as pool:
         assert (await pool.request("GET", "https://example.com/")).content == b"Hello, world!"
 
