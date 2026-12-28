@@ -9,7 +9,7 @@ from urllib.request import getproxies
 
 from ._exceptions import InvalidURL
 from ._types import AnyStr, PrimitiveData
-from ._urlparse import format_host
+from ._urlparse import bracket_ipv6
 
 if TYPE_CHECKING:
     from ._urls import URL
@@ -72,7 +72,7 @@ def get_environment_proxies() -> dict[str, str | None]:
                     addr, _, subnet = hostname.partition("/")
                     mounts[f"all://[{addr}]/{subnet}"] = None
                 else:
-                    mounts[f"all://{format_host(hostname)}"] = None
+                    mounts[f"all://{bracket_ipv6(hostname)}"] = None
             elif hostname.lower() == "localhost":
                 mounts[f"all://{hostname}"] = None
             elif hostname.startswith("["):
