@@ -12,6 +12,7 @@ from .._models import (
     Origin,
     Request,
     Response,
+    bracket_ipv6,
     enforce_bytes,
     enforce_headers,
     enforce_url,
@@ -279,7 +280,7 @@ class TunnelHTTPConnection(ConnectionInterface):
 
         with self._connect_lock:
             if not self._connected:
-                target = b"%b:%d" % (self._remote_origin.host, self._remote_origin.port)
+                target = b"%b:%d" % (bracket_ipv6(self._remote_origin.host), self._remote_origin.port)
 
                 connect_url = URL(
                     scheme=self._proxy_origin.scheme,

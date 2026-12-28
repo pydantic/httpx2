@@ -17,6 +17,7 @@ from httpcore2 import (
     Origin,
     Proxy,
     ProxyError,
+    Request,
 )
 
 from .test_connection import NeedsRetryBackend
@@ -108,6 +109,38 @@ def test_proxy_tunneling() -> None:
         assert not proxy.connections[0].can_handle_request(Origin(b"http", b"other.com", 80))
         assert proxy.connections[0].can_handle_request(Origin(b"https", b"example.com", 443))
         assert not proxy.connections[0].can_handle_request(Origin(b"https", b"other.com", 443))
+
+
+
+def test_proxy_forwarding_to_ipv6_host() -> None:
+    requests: list[Request] = []
+
+    def trace(name: str, info: dict[str, Any]) -> None:
+        if name == "http11.send_request_headers.started":
+            requests.append(info["request"])
+
+    network_backend = MockBackend([b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"])
+    with ConnectionPool(proxy=Proxy("http://localhost:8080"), network_backend=network_backend) as pool:
+        pool.request("GET", "http://[::1]:1234/", extensions={"trace": trace})
+
+    assert requests[0].url.target == b"http://[::1]:1234/"
+    assert (b"Host", b"[::1]:1234") in requests[0].headers
+
+
+
+def test_proxy_tunneling_to_ipv6_host() -> None:
+    requests: list[Request] = []
+
+    def trace(name: str, info: dict[str, Any]) -> None:
+        if name == "http11.send_request_headers.started":
+            requests.append(info["request"])
+
+    network_backend = MockBackend([b"HTTP/1.1 200 OK\r\n\r\n", b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"])
+    with ConnectionPool(proxy=Proxy("http://localhost:8080"), network_backend=network_backend) as pool:
+        pool.request("GET", "https://[::1]:8443/", extensions={"trace": trace})
+
+    assert requests[0].url.target == b"[::1]:8443"
+    assert (b"Host", b"[::1]:8443") in requests[0].headers
 
 
 # We need to adapt the mock backend here slightly in order to deal

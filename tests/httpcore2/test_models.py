@@ -19,6 +19,17 @@ def test_url_with_port() -> None:
     assert bytes(url) == b"https://www.example.com:443/"
 
 
+def test_url_with_ipv6_host() -> None:
+    url = httpcore2.URL("https://[::1]/")
+    assert url.host == b"::1"
+    assert bytes(url) == b"https://[::1]/"
+
+    url = httpcore2.URL("https://[::1]:8443/")
+    assert url.host == b"::1"
+    assert bytes(url) == b"https://[::1]:8443/"
+    assert str(url.origin) == "https://[::1]:8443"
+
+
 def test_url_with_invalid_argument() -> None:
     with pytest.raises(TypeError) as exc_info:
         httpcore2.URL(123)  # type: ignore
