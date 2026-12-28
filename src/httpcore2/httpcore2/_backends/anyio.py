@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import ssl
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 import anyio
@@ -22,6 +22,37 @@ from .._utils import is_socket_readable
 from .base import AsyncNetworkBackend, AsyncNetworkStream
 
 
+class SerializedSendStream(anyio.abc.ByteStream):
+    """
+    The stream underneath a `TLSStream`, with concurrent sends queued instead of raising `anyio.BusyResourceError`.
+
+    `TLSStream.receive()` also sends on the stream it wraps whenever TLS has to answer the peer, for example
+    after a TLS 1.3 `KeyUpdate`. That can happen while another task is writing to the same connection.
+    """
+
+    def __init__(self, stream: anyio.abc.ByteStream) -> None:
+        self._stream = stream
+        self._send_lock = anyio.Lock(fast_acquire=True)
+
+    async def receive(self, max_bytes: int = 65536) -> bytes:
+        return await self._stream.receive(max_bytes)
+
+    async def send(self, item: bytes) -> None:
+        # The lock is granted in the order it was requested, which is the order the TLS records were produced in.
+        async with self._send_lock:
+            await self._stream.send(item)
+
+    async def send_eof(self) -> None:
+        await self._stream.send_eof()  # pragma: no cover
+
+    async def aclose(self) -> None:
+        await self._stream.aclose()
+
+    @property
+    def extra_attributes(self) -> Mapping[Any, Callable[[], Any]]:
+        return self._stream.extra_attributes
+
+
 class AnyIOStream(AsyncNetworkStream):
     def __init__(self, stream: anyio.abc.ByteStream) -> None:
         self._stream = stream
@@ -32,6 +63,7 @@ class AnyIOStream(AsyncNetworkStream):
             TimeoutError: ReadTimeout,
             anyio.BrokenResourceError: ReadError,
             anyio.ClosedResourceError: ReadError,
+            anyio.BusyResourceError: ReadError,
             anyio.EndOfStream: ReadError,
             ssl.SSLError: ReadError,
         }
@@ -50,6 +82,7 @@ class AnyIOStream(AsyncNetworkStream):
             TimeoutError: WriteTimeout,
             anyio.BrokenResourceError: WriteError,
             anyio.ClosedResourceError: WriteError,
+            anyio.BusyResourceError: WriteError,
             anyio.EndOfStream: WriteError,
             ssl.SSLError: WriteError,
         }
@@ -76,7 +109,7 @@ class AnyIOStream(AsyncNetworkStream):
             try:
                 with anyio.fail_after(timeout):
                     ssl_stream = await anyio.streams.tls.TLSStream.wrap(
-                        self._stream,
+                        SerializedSendStream(self._stream),
                         ssl_context=ssl_context,
                         hostname=server_hostname,
                         standard_compatible=False,
