@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Self
 from .__version__ import __version__
 from ._auth import Auth, BasicAuth, FunctionAuth
 from ._config import (
+    DEFAULT_CLOSE_TIMEOUT_SECONDS,
     DEFAULT_KEEPALIVE_PING_INTERVAL_SECONDS,
     DEFAULT_KEEPALIVE_PING_TIMEOUT_SECONDS,
     DEFAULT_LIMITS,
@@ -897,6 +898,7 @@ class Client(BaseClient):
         queue_size: int = DEFAULT_QUEUE_SIZE,
         keepalive_ping_interval_seconds: float | None = DEFAULT_KEEPALIVE_PING_INTERVAL_SECONDS,
         keepalive_ping_timeout_seconds: float | None = DEFAULT_KEEPALIVE_PING_TIMEOUT_SECONDS,
+        close_timeout_seconds: float | None = DEFAULT_CLOSE_TIMEOUT_SECONDS,
         subprotocols: list[str] | None = None,
         params: QueryParamTypes | None = None,
         headers: HeaderTypes | None = None,
@@ -932,6 +934,7 @@ class Client(BaseClient):
             queue_size=queue_size,
             keepalive_ping_interval_seconds=keepalive_ping_interval_seconds,
             keepalive_ping_timeout_seconds=keepalive_ping_timeout_seconds,
+            close_timeout_seconds=close_timeout_seconds,
             subprotocols=subprotocols,
             params=params,
             headers=headers,
@@ -1738,6 +1741,7 @@ class AsyncClient(BaseClient):
         queue_size: int = DEFAULT_QUEUE_SIZE,
         keepalive_ping_interval_seconds: float | None = DEFAULT_KEEPALIVE_PING_INTERVAL_SECONDS,
         keepalive_ping_timeout_seconds: float | None = DEFAULT_KEEPALIVE_PING_TIMEOUT_SECONDS,
+        close_timeout_seconds: float | None = DEFAULT_CLOSE_TIMEOUT_SECONDS,
         subprotocols: list[str] | None = None,
         params: QueryParamTypes | None = None,
         headers: HeaderTypes | None = None,
@@ -1773,6 +1777,7 @@ class AsyncClient(BaseClient):
             queue_size=queue_size,
             keepalive_ping_interval_seconds=keepalive_ping_interval_seconds,
             keepalive_ping_timeout_seconds=keepalive_ping_timeout_seconds,
+            close_timeout_seconds=close_timeout_seconds,
             subprotocols=subprotocols,
             params=params,
             headers=headers,

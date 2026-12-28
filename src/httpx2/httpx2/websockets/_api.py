@@ -6,6 +6,7 @@ import contextlib
 import json
 import queue
 import secrets
+import socket
 import sys
 import threading
 from collections.abc import AsyncGenerator, Callable, Generator
@@ -30,6 +31,7 @@ from wsproto.frame_protocol import CloseReason
 
 from .._client import USE_CLIENT_DEFAULT
 from .._config import (
+    DEFAULT_CLOSE_TIMEOUT_SECONDS,
     DEFAULT_KEEPALIVE_PING_INTERVAL_SECONDS,
     DEFAULT_KEEPALIVE_PING_TIMEOUT_SECONDS,
     DEFAULT_MAX_MESSAGE_SIZE_BYTES,
@@ -97,6 +99,7 @@ class WebSocketSession:
         queue_size: int = DEFAULT_QUEUE_SIZE,
         keepalive_ping_interval_seconds: float | None = DEFAULT_KEEPALIVE_PING_INTERVAL_SECONDS,
         keepalive_ping_timeout_seconds: float | None = DEFAULT_KEEPALIVE_PING_TIMEOUT_SECONDS,
+        close_timeout_seconds: float | None = DEFAULT_CLOSE_TIMEOUT_SECONDS,
         response: Response | None = None,
     ) -> None:
         self.stream = stream
@@ -119,6 +122,7 @@ class WebSocketSession:
         self._queue_size = queue_size
         self._keepalive_ping_interval_seconds = keepalive_ping_interval_seconds
         self._keepalive_ping_timeout_seconds = keepalive_ping_timeout_seconds
+        self._close_timeout_seconds = close_timeout_seconds
 
     def _get_executor_should_close_task(
         self,
@@ -490,18 +494,36 @@ class WebSocketSession:
         self._should_close.set()
         if self._executor is not None:
             self._executor.shutdown(False)
-        if self.connection.state not in {
-            wsproto.connection.ConnectionState.LOCAL_CLOSING,
-            wsproto.connection.ConnectionState.CLOSED,
-        }:
-            event = wsproto.events.CloseConnection(code, reason)
-            data = self.connection.send(event)
-            try:
-                with self._write_lock:
+
+        # The closing handshake and the background receive thread share one blocking
+        # socket, so neither `settimeout` nor `close()` reliably bounds teardown. A
+        # watchdog shuts the socket down after the deadline, which unblocks any
+        # in-flight read or write (including a background Pong) and lets the receive
+        # thread exit, so a server that stops reading cannot stall teardown.
+        socket_: socket.socket | None = self.stream.get_extra_info("socket")
+        watchdog: threading.Timer | None = None
+        if self._close_timeout_seconds is not None and socket_ is not None:
+
+            def shutdown(sock: socket.socket = socket_) -> None:
+                with contextlib.suppress(OSError):
+                    sock.shutdown(socket.SHUT_RDWR)
+
+            watchdog = threading.Timer(self._close_timeout_seconds, shutdown)
+            watchdog.start()
+
+        try:
+            if self.connection.state not in {
+                wsproto.connection.ConnectionState.LOCAL_CLOSING,
+                wsproto.connection.ConnectionState.CLOSED,
+            }:
+                event = wsproto.events.CloseConnection(code, reason)
+                data = self.connection.send(event)
+                with self._write_lock, contextlib.suppress(httpcore2.WriteError):
                     self.stream.write(data)
-            except httpcore2.WriteError:
-                pass
-        self.stream.close()
+        finally:
+            if watchdog is not None:
+                watchdog.cancel()
+            self.stream.close()
 
     def _background_receive(self, max_bytes: int) -> None:
         """
@@ -655,6 +677,7 @@ class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
         queue_size: int = DEFAULT_QUEUE_SIZE,
         keepalive_ping_interval_seconds: float | None = DEFAULT_KEEPALIVE_PING_INTERVAL_SECONDS,
         keepalive_ping_timeout_seconds: float | None = DEFAULT_KEEPALIVE_PING_TIMEOUT_SECONDS,
+        close_timeout_seconds: float | None = DEFAULT_CLOSE_TIMEOUT_SECONDS,
         response: Response | None = None,
     ) -> None:
         self.stream = stream
@@ -671,6 +694,7 @@ class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
 
         self._max_message_size_bytes = max_message_size_bytes
         self._queue_size = queue_size
+        self._close_timeout_seconds = close_timeout_seconds
 
         # Always disable keepalive ping when emulating ASGI
         if isinstance(stream, ASGIWebSocketAsyncNetworkStream):
@@ -700,7 +724,7 @@ class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
                 yield self
             finally:
                 self._background_task_group.cancel_scope.cancel()
-                with anyio.CancelScope(shield=True):
+                with anyio.move_on_after(self._close_timeout_seconds, shield=True):
                     await self.close()
 
     async def ping(self, payload: bytes = b"") -> anyio.Event:
@@ -1060,18 +1084,21 @@ class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
         import httpcore2
 
         self._should_close.set()
-        if self.connection.state not in {
-            wsproto.connection.ConnectionState.LOCAL_CLOSING,
-            wsproto.connection.ConnectionState.CLOSED,
-        }:
-            event = wsproto.events.CloseConnection(code, reason)
-            data = self.connection.send(event)
-            try:
-                async with self._write_lock:
-                    await self.stream.write(data)
-            except httpcore2.WriteError:
-                pass
-        await self.stream.aclose()
+        try:
+            if self.connection.state not in {
+                wsproto.connection.ConnectionState.LOCAL_CLOSING,
+                wsproto.connection.ConnectionState.CLOSED,
+            }:
+                event = wsproto.events.CloseConnection(code, reason)
+                data = self.connection.send(event)
+                try:
+                    async with self._write_lock:
+                        await self.stream.write(data, timeout=self._close_timeout_seconds)
+                except (httpcore2.WriteError, httpcore2.WriteTimeout):
+                    pass
+        finally:
+            with anyio.CancelScope(shield=True):
+                await self.stream.aclose()
 
     async def _background_receive(self, max_bytes: int) -> None:
         """
@@ -1212,6 +1239,12 @@ class WebSocketClient(Generic[SyncSession]):
             [WebSocketNetworkError][httpx_ws.WebSocketNetworkError]
             will be raised and the connection closed.
             Defaults to 20 seconds.
+        close_timeout_seconds:
+            Maximum delay the client will wait for a write to the server to
+            complete, including the closing handshake. Prevents a server that
+            stops reading from blocking the client indefinitely. Set it to `None`
+            to wait without a deadline.
+            Defaults to 10 seconds.
         session_class:
             The session class to use.
             Defaults to [WebSocketSession][httpx_ws.WebSocketSession].
@@ -1225,6 +1258,7 @@ class WebSocketClient(Generic[SyncSession]):
         queue_size: int = DEFAULT_QUEUE_SIZE,
         keepalive_ping_interval_seconds: float | None = DEFAULT_KEEPALIVE_PING_INTERVAL_SECONDS,
         keepalive_ping_timeout_seconds: float | None = DEFAULT_KEEPALIVE_PING_TIMEOUT_SECONDS,
+        close_timeout_seconds: float | None = DEFAULT_CLOSE_TIMEOUT_SECONDS,
         session_class: type[SyncSession] = WebSocketSession,  # type: ignore[assignment]
     ) -> None:
         self.client = client
@@ -1232,6 +1266,7 @@ class WebSocketClient(Generic[SyncSession]):
         self.queue_size = queue_size
         self.keepalive_ping_interval_seconds = keepalive_ping_interval_seconds
         self.keepalive_ping_timeout_seconds = keepalive_ping_timeout_seconds
+        self.close_timeout_seconds = close_timeout_seconds
         self.session_class = session_class
 
     @contextlib.contextmanager
@@ -1307,6 +1342,7 @@ class WebSocketClient(Generic[SyncSession]):
                 queue_size=self.queue_size,
                 keepalive_ping_interval_seconds=self.keepalive_ping_interval_seconds,
                 keepalive_ping_timeout_seconds=self.keepalive_ping_timeout_seconds,
+                close_timeout_seconds=self.close_timeout_seconds,
                 response=response,
             )
             with session:
@@ -1322,6 +1358,7 @@ def connect_ws(
     queue_size: int = DEFAULT_QUEUE_SIZE,
     keepalive_ping_interval_seconds: float | None = DEFAULT_KEEPALIVE_PING_INTERVAL_SECONDS,
     keepalive_ping_timeout_seconds: float | None = DEFAULT_KEEPALIVE_PING_TIMEOUT_SECONDS,
+    close_timeout_seconds: float | None = DEFAULT_CLOSE_TIMEOUT_SECONDS,
     subprotocols: list[str] | None = None,
     params: QueryParamTypes | None = None,
     headers: HeaderTypes | None = None,
@@ -1364,6 +1401,12 @@ def connect_ws(
             [WebSocketNetworkError][httpx_ws.WebSocketNetworkError]
             will be raised and the connection closed.
             Defaults to 20 seconds.
+        close_timeout_seconds:
+            Maximum delay the client will wait for a write to the server to
+            complete, including the closing handshake. Prevents a server that
+            stops reading from blocking the client indefinitely. Set it to `None`
+            to wait without a deadline.
+            Defaults to 10 seconds.
         subprotocols:
             Optional list of subprotocols to negotiate with the server.
         params:
@@ -1415,6 +1458,7 @@ def connect_ws(
             queue_size=queue_size,
             keepalive_ping_interval_seconds=keepalive_ping_interval_seconds,
             keepalive_ping_timeout_seconds=keepalive_ping_timeout_seconds,
+            close_timeout_seconds=close_timeout_seconds,
         )
         with ws_client.connect(
             url,
@@ -1474,6 +1518,7 @@ class AsyncWebSocketClient(Generic[AsyncSession]):
         queue_size: int = DEFAULT_QUEUE_SIZE,
         keepalive_ping_interval_seconds: float | None = DEFAULT_KEEPALIVE_PING_INTERVAL_SECONDS,
         keepalive_ping_timeout_seconds: float | None = DEFAULT_KEEPALIVE_PING_TIMEOUT_SECONDS,
+        close_timeout_seconds: float | None = DEFAULT_CLOSE_TIMEOUT_SECONDS,
         session_class: type[AsyncSession] = AsyncWebSocketSession,  # type: ignore[assignment]
     ) -> None:
         self.client = client
@@ -1481,6 +1526,7 @@ class AsyncWebSocketClient(Generic[AsyncSession]):
         self.queue_size = queue_size
         self.keepalive_ping_interval_seconds = keepalive_ping_interval_seconds
         self.keepalive_ping_timeout_seconds = keepalive_ping_timeout_seconds
+        self.close_timeout_seconds = close_timeout_seconds
         self.session_class = session_class
 
     @contextlib.asynccontextmanager
@@ -1556,6 +1602,7 @@ class AsyncWebSocketClient(Generic[AsyncSession]):
                 queue_size=self.queue_size,
                 keepalive_ping_interval_seconds=self.keepalive_ping_interval_seconds,
                 keepalive_ping_timeout_seconds=self.keepalive_ping_timeout_seconds,
+                close_timeout_seconds=self.close_timeout_seconds,
                 response=response,
             )
             async with session:
@@ -1571,6 +1618,7 @@ async def aconnect_ws(
     queue_size: int = DEFAULT_QUEUE_SIZE,
     keepalive_ping_interval_seconds: float | None = DEFAULT_KEEPALIVE_PING_INTERVAL_SECONDS,
     keepalive_ping_timeout_seconds: float | None = DEFAULT_KEEPALIVE_PING_TIMEOUT_SECONDS,
+    close_timeout_seconds: float | None = DEFAULT_CLOSE_TIMEOUT_SECONDS,
     subprotocols: list[str] | None = None,
     params: QueryParamTypes | None = None,
     headers: HeaderTypes | None = None,
@@ -1664,6 +1712,7 @@ async def aconnect_ws(
             queue_size=queue_size,
             keepalive_ping_interval_seconds=keepalive_ping_interval_seconds,
             keepalive_ping_timeout_seconds=keepalive_ping_timeout_seconds,
+            close_timeout_seconds=close_timeout_seconds,
         )
         async with ws_client.connect(
             url,
