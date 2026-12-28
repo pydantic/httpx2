@@ -21,6 +21,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   ([#1448](https://github.com/pydantic/httpx2/pull/1448))
 * Raise `StreamConsumed` instead of sending an empty body when a request with an iterator body is sent again, such as on a 307 redirect.
   ([#1449](https://github.com/pydantic/httpx2/pull/1449))
+* Raise `InvalidURL` for an `http` or `https` URL without a host, such as `https:/example.org`, instead of appending its path to `base_url`.
+  ([#1313](https://github.com/pydantic/httpx2/pull/1313))
+* Route URLs with a custom scheme and no host, such as `file:///path`, to the matching transport in `mounts`.
+  ([#1313](https://github.com/pydantic/httpx2/pull/1313))
 
 ## 2.18.3 (December 24th, 2026)
 
