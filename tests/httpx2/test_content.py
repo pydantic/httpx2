@@ -105,6 +105,16 @@ def test_gzip_file_content() -> None:
             assert request.read() == content[4:]
 
 
+def test_non_rewindable_gzip_file_content() -> None:
+    read_fd, write_fd = os.pipe()
+    with os.fdopen(read_fd, "rb") as raw:
+        with os.fdopen(write_fd, "wb") as writer:
+            writer.write(gzip.compress(b"0123456789"))
+        with gzip.GzipFile(fileobj=raw, mode="rb") as file:
+            with pytest.raises(io.UnsupportedOperation):
+                httpx2.Request("POST", "https://www.example.com/", content=file)
+
+
 def test_non_seekable_file_content() -> None:
     read_fd, write_fd = os.pipe()
     with os.fdopen(read_fd, "rb") as file:
