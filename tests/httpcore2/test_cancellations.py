@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Iterable
 from typing import Any
 from unittest.mock import patch
@@ -160,6 +161,27 @@ async def test_connection_pool_cancellation_during_waiting_for_connection() -> N
             with anyio.move_on_after(0.01):
                 await pool.request("GET", "http://example.com")
             assert not pool.connections
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])
+async def test_connection_pool_task_cancellation_during_response_close() -> None:
+    """
+    `Task.cancel()` bypasses AnyIO's shielding, and should not stop a waiting request from getting the connection slot.
+    """
+    network_backend = SlowReadBackend(
+        [b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n", b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK"]
+    )
+    async with httpcore2.AsyncConnectionPool(network_backend=network_backend, max_connections=1) as pool:
+        request = httpcore2.Request("GET", "http://example.com/", headers={"Host": "example.com"})
+        response = await pool.handle_async_request(request)
+        waiting = asyncio.create_task(pool.request("GET", "http://example.com/", extensions={"timeout": {"pool": 1}}))
+        closing = asyncio.create_task(response.aclose())
+        await asyncio.sleep(0)
+        closing.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await closing
+        assert (await waiting).content == b"OK"
 
 
 @pytest.mark.anyio
