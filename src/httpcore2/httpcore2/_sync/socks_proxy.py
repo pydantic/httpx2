@@ -8,7 +8,14 @@ import socksio
 
 from .._backends.sync import SyncBackend
 from .._backends.base import NetworkBackend, NetworkStream
-from .._exceptions import ConnectError, ConnectionNotAvailable, ConnectTimeout, ProxyError
+from .._exceptions import (
+    ConnectError,
+    ConnectionNotAvailable,
+    ConnectTimeout,
+    LocalProtocolError,
+    ProxyError,
+    map_exceptions,
+)
 from .._models import URL, Origin, Request, Response, enforce_bytes, enforce_url
 from .._ssl import default_ssl_context
 from .._synchronization import Lock
@@ -228,8 +235,10 @@ class Socks5Connection(ConnectionInterface):
                         "auth": self._proxy_auth,
                         "timeouts": timeouts,
                     }
+                    exc_map = {socksio.ProtocolError: ProxyError, OverflowError: LocalProtocolError}
                     with Trace("setup_socks5_connection", logger, request, kwargs) as trace:
-                        _init_socks5_connection(**kwargs)
+                        with map_exceptions(exc_map):
+                            _init_socks5_connection(**kwargs)
                         trace.return_value = stream
 
                     # Upgrade the stream to SSL

@@ -17,7 +17,7 @@ from .._models import (
     enforce_url,
 )
 from .._ssl import default_ssl_context
-from .._synchronization import Lock
+from .._synchronization import Lock, ShieldCancellation
 from .._trace import Trace
 from .._types import SOCKET_OPTION, HeadersAsMapping, HeadersAsSequence
 from .._utils import tls_server_hostname
@@ -320,7 +320,12 @@ class TunnelHTTPConnection(ConnectionInterface):
                     "timeout": timeout,
                 }
                 with Trace("start_tls", logger, request, kwargs) as trace:
-                    stream = stream.start_tls(**kwargs)
+                    try:
+                        stream = stream.start_tls(**kwargs)
+                    except BaseException:
+                        with ShieldCancellation():
+                            self._connection.close()
+                        raise
                     trace.return_value = stream
 
                 # Determine if we should be using HTTP/1.1 or HTTP/2

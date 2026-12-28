@@ -13,6 +13,7 @@ from httpcore2 import (
     MockBackend,
     MockStream,
     NetworkStream,
+    ConnectError,
     Origin,
     Proxy,
     ProxyError,
@@ -206,6 +207,42 @@ def test_proxy_tunneling_with_403() -> None:
             proxy.request("GET", "https://example.com/")
         assert str(exc_info.value) == "403 Permission Denied"
         assert not proxy.connections
+
+
+class FailingTLSStream(MockStream):
+    def start_tls(
+        self,
+        ssl_context: ssl.SSLContext,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> NetworkStream:
+        self.close()
+        raise ConnectError("simulated TLS handshake failure")
+
+
+class FailingTLSBackend(MockBackend):
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Iterable[SOCKET_OPTION] | None = None,
+    ) -> NetworkStream:
+        return FailingTLSStream(list(self._buffer))
+
+
+
+def test_proxy_tunneling_with_tls_failure() -> None:
+    """
+    A TLS failure after a successful CONNECT should not leave the connection in the pool.
+    """
+    network_backend = FailingTLSBackend([b"HTTP/1.1 200 OK\r\n\r\n"])
+    proxy = Proxy("http://localhost:8080/")
+    with ConnectionPool(proxy=proxy, network_backend=network_backend) as pool:
+        with pytest.raises(ConnectError):
+            pool.request("GET", "https://example.com/")
+        assert not pool.connections
 
 
 
