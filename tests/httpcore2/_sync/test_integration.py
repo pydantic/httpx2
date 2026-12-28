@@ -16,7 +16,7 @@ def test_request(httpbin: Server) -> None:
 
 
 @pytest.mark.parametrize("phase", ["started", "complete"])
-def test_pool_releases_response_when_close_trace_is_retried(httpbin: Server, phase: str) -> None:
+def test_pool_releases_connection_when_close_trace_raises(httpbin: Server, phase: str) -> None:
     error = OSError("close trace failed")
     started = "http11.response_closed.started"
     complete = "http11.response_closed.complete"
@@ -25,7 +25,7 @@ def test_pool_releases_response_when_close_trace_is_retried(httpbin: Server, pha
     def trace(name: str, info: dict[str, Any]) -> None:
         if name in (started, complete):
             close_events.append(name)
-            if name == f"http11.response_closed.{phase}" and close_events.count(name) == 1:
+            if name == f"http11.response_closed.{phase}":
                 response.close()
                 raise error
 
@@ -36,10 +36,9 @@ def test_pool_releases_response_when_close_trace_is_retried(httpbin: Server, pha
                 response.close()
             assert exc.value is error
             response.close()
-            response.close()
 
         assert "Requests: 0 active, 0 queued" in repr(pool)
-        assert close_events == ([started, started, complete] if phase == "started" else [started, complete])
+        assert close_events == ([started] if phase == "started" else [started, complete])
         follow_up = pool.request("GET", httpbin.url, extensions={"timeout": {"pool": 1.0}})
         assert follow_up.status == 200
 

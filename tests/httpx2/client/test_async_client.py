@@ -332,6 +332,14 @@ def hello_world(request: httpx2.Request) -> httpx2.Response:
 
 
 @pytest.mark.anyio
+async def test_elapsed_is_set_for_a_preloaded_response() -> None:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(hello_world)) as client:
+        response = await client.get("http://example.com")
+
+    assert response.elapsed >= timedelta(0)
+
+
+@pytest.mark.anyio
 async def test_client_closed_state_using_implicit_open() -> None:
     client = httpx2.AsyncClient(transport=httpx2.MockTransport(hello_world))
 

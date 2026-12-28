@@ -10,6 +10,7 @@ from ._async import (
     AsyncHTTPProxy,
     AsyncSOCKSProxy,
 )
+from ._backends.auto import AutoBackend
 from ._backends.base import (
     AsyncNetworkBackend,
     AsyncNetworkStream,
@@ -99,6 +100,7 @@ __all__ = [  # noqa: RUF022
     # network backends, implementations
     "SyncBackend",
     "AnyIOBackend",
+    "AutoBackend",
     "TrioBackend",
     # network backends, mock implementations
     "AsyncMockBackend",
@@ -132,10 +134,3 @@ __all__ = [  # noqa: RUF022
 ]
 
 __version__ = version("httpcore2")
-
-
-__locals = locals()
-for __name in __all__:
-    # Exclude SOCKET_OPTION, it causes AttributeError on Python 3.14
-    if not __name.startswith(("__", "SOCKET_OPTION")):
-        setattr(__locals[__name], "__module__", "httpcore2")  # noqa

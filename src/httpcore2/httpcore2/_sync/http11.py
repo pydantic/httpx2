@@ -324,12 +324,10 @@ class HTTP11ConnectionByteStream:
                 with Trace("response_closed", logger, self._request):
                     entered = True
                     self._connection._response_closed()
-            except BaseException:
-                # A failed .started callback precedes the protocol transition.
-                # Do not replay that transition if the .complete callback fails.
+            finally:
+                # A failing .started callback must not leave the connection active.
                 if not entered:
-                    self._closed = False
-                raise
+                    self._connection._response_closed()
 
 
 class HTTP11UpgradeStream(NetworkStream):
@@ -361,3 +359,6 @@ class HTTP11UpgradeStream(NetworkStream):
 
     def get_extra_info(self, info: str) -> Any:
         return self._stream.get_extra_info(info)
+
+
+HTTP11Connection.__module__ = "httpcore2"

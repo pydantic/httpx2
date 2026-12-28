@@ -340,3 +340,19 @@ async def test_uds_connections() -> None:
     async with AsyncHTTPConnection(origin=origin, network_backend=network_backend, uds="/mock/example") as conn:
         response = await conn.request("GET", "https://example.com/")
         assert response.status == 200
+
+
+@pytest.mark.anyio
+async def test_trailing_dot_is_only_removed_for_tls() -> None:
+    events: dict[str, dict[str, Any]] = {}
+
+    async def trace(name: str, info: dict[str, Any]) -> None:
+        events[name] = info
+
+    origin = Origin(b"https", b"example.com.", 443)
+    network_backend = AsyncMockBackend([b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"])
+    async with AsyncHTTPConnection(origin=origin, network_backend=network_backend) as conn:
+        await conn.request("GET", "https://example.com./", extensions={"trace": trace})
+
+    assert events["connection.connect_tcp.started"]["host"] == "example.com."
+    assert events["connection.start_tls.started"]["server_hostname"] == "example.com"

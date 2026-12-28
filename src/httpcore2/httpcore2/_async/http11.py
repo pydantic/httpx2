@@ -324,12 +324,10 @@ class HTTP11ConnectionByteStream:
                 async with Trace("response_closed", logger, self._request):
                     entered = True
                     await self._connection._response_closed()
-            except BaseException:
-                # A failed .started callback precedes the protocol transition.
-                # Do not replay that transition if the .complete callback fails.
+            finally:
+                # A failing .started callback must not leave the connection active.
                 if not entered:
-                    self._closed = False
-                raise
+                    await self._connection._response_closed()
 
 
 class AsyncHTTP11UpgradeStream(AsyncNetworkStream):
@@ -361,3 +359,6 @@ class AsyncHTTP11UpgradeStream(AsyncNetworkStream):
 
     def get_extra_info(self, info: str) -> Any:
         return self._stream.get_extra_info(info)
+
+
+AsyncHTTP11Connection.__module__ = "httpcore2"

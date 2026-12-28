@@ -130,6 +130,7 @@ class ConnectionPool(RequestInterface):
                     keepalive_expiry=self._keepalive_expiry,
                     http1=self._http1,
                     http2=self._http2,
+                    retries=self._retries,
                     network_backend=self._network_backend,
                 )
             elif origin.scheme == b"http":
@@ -141,7 +142,11 @@ class ConnectionPool(RequestInterface):
                     proxy_ssl_context=self._proxy.ssl_context,
                     remote_origin=origin,
                     keepalive_expiry=self._keepalive_expiry,
+                    retries=self._retries,
+                    local_address=self._local_address,
+                    uds=self._uds,
                     network_backend=self._network_backend,
+                    socket_options=self._socket_options,
                 )
             from .http_proxy import TunnelHTTPConnection
 
@@ -154,7 +159,11 @@ class ConnectionPool(RequestInterface):
                 keepalive_expiry=self._keepalive_expiry,
                 http1=self._http1,
                 http2=self._http2,
+                retries=self._retries,
+                local_address=self._local_address,
+                uds=self._uds,
                 network_backend=self._network_backend,
+                socket_options=self._socket_options,
             )
 
         return HTTPConnection(
@@ -368,6 +377,8 @@ class ConnectionPool(RequestInterface):
 
     def _close_connections(self, closing: list[ConnectionInterface]) -> None:
         # Close connections which have been removed from the pool.
+        if not closing:
+            return
         with ShieldCancellation():
             for connection in closing:
                 connection.close()
@@ -430,12 +441,12 @@ class PoolByteStream:
                 with ShieldCancellation():
                     if hasattr(self._stream, "close"):
                         self._stream.close()
-            except BaseException:
-                self._closed = False
-                raise
+            finally:
+                with self._pool._optional_thread_lock:
+                    self._pool._requests.remove(self._pool_request)
+                    closing = self._pool._assign_requests_to_connections()
 
-            with self._pool._optional_thread_lock:
-                self._pool._requests.remove(self._pool_request)
-                closing = self._pool._assign_requests_to_connections()
+                self._pool._close_connections(closing)
 
-            self._pool._close_connections(closing)
+
+ConnectionPool.__module__ = "httpcore2"

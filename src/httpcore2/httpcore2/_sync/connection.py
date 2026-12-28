@@ -135,7 +135,7 @@ class HTTPConnection(ConnectionInterface):
 
                     kwargs = {
                         "ssl_context": ssl_context,
-                        "server_hostname": sni_hostname or self._origin.host.decode("ascii"),
+                        "server_hostname": (sni_hostname or self._origin.host.decode("ascii")).removesuffix("."),
                         "timeout": timeout,
                     }
                     with Trace("start_tls", logger, request, kwargs) as trace:
@@ -207,3 +207,6 @@ class HTTPConnection(ConnectionInterface):
         traceback: types.TracebackType | None = None,
     ) -> None:
         self.close()
+
+
+HTTPConnection.__module__ = "httpcore2"
