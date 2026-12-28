@@ -111,7 +111,7 @@ class ASGIWebSocketAsyncNetworkStream:
 
         try:
             message: Message = await self.receive(timeout=timeout)
-        except anyio.EndOfStream:
+        except anyio.EndOfStream:  # pragma: no cover - only raised by AnyIO < 4.16
             return b""
         except anyio.ClosedResourceError as exc:
             raise httpcore2.ReadError() from exc
