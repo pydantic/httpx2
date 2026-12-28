@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import pickle
 import socket
 import ssl
 import threading
@@ -63,6 +64,18 @@ def test_request_attribute() -> None:
     request = httpx2.Request("GET", "https://www.example.com")
     exc = httpx2.ReadTimeout("Read operation timed out", request=request)
     assert exc.request == request
+
+
+def test_http_status_error_pickle() -> None:
+    request = httpx2.Request("GET", "https://www.example.com")
+    exc = httpx2.HTTPStatusError("Not found", request=request, response=httpx2.Response(404, request=request))
+
+    unpickled = pickle.loads(pickle.dumps(exc))
+
+    assert isinstance(unpickled, httpx2.HTTPStatusError)
+    assert str(unpickled) == "Not found"
+    assert unpickled.request.url == request.url
+    assert unpickled.response.status_code == 404
 
 
 @pytest.fixture

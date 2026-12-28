@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Generator
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from ._models import Request, Response  # pragma: no cover
@@ -277,6 +277,10 @@ class HTTPStatusError(HTTPError):
         super().__init__(message)
         self.request = request
         self.response = response
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        # `BaseException.__reduce__` calls `cls(*args)`, which omits the required keyword-only arguments.
+        return self.__class__.__new__, (self.__class__, *self.args), self.__dict__
 
 
 class InvalidURL(Exception):
