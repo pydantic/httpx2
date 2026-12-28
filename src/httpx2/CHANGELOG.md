@@ -4,12 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## Unreleased
+## 2.18.4 (December 28th, 2026)
 
 ### Changed
 
 * Ignore the `punycode` and `idna` charsets declared by a response, since they are hostname encodings rather than text charsets. `response.charset_encoding` still reports the declared charset, and `default_encoding` is used to decode the text. To decode a trusted response as `punycode`, set `response.encoding = "punycode"` before reading the text.
   ([#1442](https://github.com/pydantic/httpx2/pull/1442))
+* Declare the license as `BSD-3-Clause AND MIT`, since the WebSocket and server-sent events support includes MIT-licensed code.
+  ([#1325](https://github.com/pydantic/httpx2/pull/1325))
 
 ### Fixed
 
@@ -17,11 +19,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   ([#1444](https://github.com/pydantic/httpx2/pull/1444))
 * Raise `io.UnsupportedOperation` instead of sending an empty body when a file passed as `content` cannot be rewound after measuring its length, such as a gzip stream read from a pipe.
   ([#1445](https://github.com/pydantic/httpx2/pull/1445))
+* Send the right `Content-Length` when a file in `files` reads differently from its size on disk, such as a gzip file, and use chunked encoding for a pipe.
+  ([#1320](https://github.com/pydantic/httpx2/pull/1320))
 * Allow pickling and copying `HTTPStatusError`, `StreamConsumed`, `StreamClosed`, `ResponseNotRead`, and `RequestNotRead`, so that raising them in a worker no longer breaks a `ProcessPoolExecutor`.
   ([#1448](https://github.com/pydantic/httpx2/pull/1448))
 * Raise `StreamConsumed` instead of sending an empty body when a request with an iterator body is sent again, such as on a 307 redirect.
   ([#1449](https://github.com/pydantic/httpx2/pull/1449))
-* Raise `InvalidURL` for an `http` or `https` URL without a host, such as `https:/example.org`, instead of appending its path to `base_url`.
+* Raise `InvalidURL` for an `http` or `https` URL without a host, such as `https:/example.org`, instead of appending its path to `base_url`. `InvalidURL` is not a subclass of `HTTPError`, and `http://` raised `UnsupportedProtocol` before.
   ([#1313](https://github.com/pydantic/httpx2/pull/1313))
 * Route URLs with a custom scheme and no host, such as `file:///path`, to the matching transport in `mounts`.
   ([#1313](https://github.com/pydantic/httpx2/pull/1313))
