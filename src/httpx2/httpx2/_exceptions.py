@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Generator
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from ._models import Request, Response  # pragma: no cover
@@ -278,6 +278,10 @@ class HTTPStatusError(HTTPError):
         self.request = request
         self.response = response
 
+    def __reduce__(self) -> tuple[Any, ...]:
+        # `BaseException.__reduce__` calls `cls(*args)`, which omits the required keyword-only arguments.
+        return Exception.__new__, (self.__class__, *self.args), self.__dict__
+
 
 class InvalidURL(Exception):
     """
@@ -315,6 +319,10 @@ class StreamError(RuntimeError):
 
     def __init__(self, message: str) -> None:
         super().__init__(message)
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        # `BaseException.__reduce__` calls `cls(*args)`, but the subclasses take no arguments.
+        return Exception.__new__, (self.__class__, *self.args), self.__dict__
 
 
 class StreamConsumed(StreamError):

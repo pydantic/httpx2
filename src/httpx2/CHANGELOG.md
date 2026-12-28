@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   ([#1444](https://github.com/pydantic/httpx2/pull/1444))
 * Raise `io.UnsupportedOperation` instead of sending an empty body when a file passed as `content` cannot be rewound after measuring its length, such as a gzip stream read from a pipe.
   ([#1445](https://github.com/pydantic/httpx2/pull/1445))
+* Allow pickling and copying `HTTPStatusError`, `StreamConsumed`, `StreamClosed`, `ResponseNotRead`, and `RequestNotRead`, so that raising them in a worker no longer breaks a `ProcessPoolExecutor`.
+  ([#1448](https://github.com/pydantic/httpx2/pull/1448))
 
 ## 2.18.3 (December 24th, 2026)
 
