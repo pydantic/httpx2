@@ -366,6 +366,37 @@ def test_no_body_redirect() -> None:
     assert "content-length" not in response.json()["headers"]
 
 
+def test_no_body_redirect_strips_content_headers() -> None:
+    """
+    A 303 redirect should remove the headers that describe the request body.
+
+    https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4
+    """
+    client = httpx2.Client(transport=httpx2.MockTransport(redirects))
+    url = "https://example.org/redirect_no_body"
+    content_headers = {
+        "Content-Encoding": "identity",
+        "Content-Language": "en",
+        "Content-Location": "/example",
+        "Content-Type": "application/json",
+    }
+    headers = {**content_headers, "X-Custom": "value"}
+    response = client.post(url, content=b"{}", headers=headers, follow_redirects=True)
+    redirected_headers = httpx2.Headers(response.json()["headers"])
+    assert not redirected_headers.keys() & {name.lower() for name in content_headers}
+    assert redirected_headers["X-Custom"] == "value"
+
+
+def test_body_redirect_preserves_content_headers() -> None:
+    """
+    A 308 redirect should preserve the headers that describe the request body.
+    """
+    client = httpx2.Client(transport=httpx2.MockTransport(redirects))
+    url = "https://example.org/redirect_body"
+    response = client.post(url, json={}, follow_redirects=True)
+    assert response.json()["headers"]["content-type"] == "application/json"
+
+
 def test_query_body_redirect() -> None:
     """
     A 302 redirect should preserve the method and body of a `QUERY` request.
