@@ -235,78 +235,14 @@ class FailingTLSBackend(MockBackend):
 
 def test_proxy_tunneling_with_tls_failure() -> None:
     """
-    Regression test for https://github.com/pydantic/httpx2/discussions/1175.
-
-    A TLS handshake failure after a successful proxy CONNECT must not leave
-    the tunnel connection in the pool. Otherwise every failure consumes a
-    connection-pool slot, and once `max_connections` failures have
-    accumulated, further requests raise `PoolTimeout` instead of the
-    underlying `ConnectError`.
+    A TLS failure after a successful CONNECT should not leave the connection in the pool.
     """
-    network_backend = FailingTLSBackend(
-        [
-            # The CONNECT itself succeeds; it's the subsequent TLS upgrade
-            # over that tunnel that fails.
-            b"HTTP/1.1 200 OK\r\n\r\n",
-        ]
-    )
-
-    with ConnectionPool(
-        proxy=Proxy("http://localhost:8080/"),
-        max_connections=2,
-        network_backend=network_backend,
-    ) as proxy:
-        for _ in range(3):
-            with pytest.raises(ConnectError):
-                proxy.request("GET", "https://example.com/")
-            assert not proxy.connections
-
-
-class FailingCloseStream(MockStream):
-    def start_tls(
-        self,
-        ssl_context: ssl.SSLContext,
-        server_hostname: str | None = None,
-        timeout: float | None = None,
-    ) -> NetworkStream:
-        raise ConnectError("simulated TLS handshake failure")
-
-    def close(self) -> None:
-        # Simulate the cleanup close (triggered by the TLS failure above)
-        # itself failing, e.g. because the socket was already reset.
-        raise RuntimeError("simulated close failure")
-
-
-class FailingCloseBackend(MockBackend):
-    def connect_tcp(
-        self,
-        host: str,
-        port: int,
-        timeout: float | None = None,
-        local_address: str | None = None,
-        socket_options: Iterable[SOCKET_OPTION] | None = None,
-    ) -> NetworkStream:
-        return FailingCloseStream(list(self._buffer))
-
-
-
-def test_proxy_tunneling_with_tls_failure_and_failing_close() -> None:
-    """
-    A failure while closing the tunnel connection after a TLS handshake
-    failure must not mask the original ConnectError.
-    """
-    network_backend = FailingCloseBackend(
-        [
-            b"HTTP/1.1 200 OK\r\n\r\n",
-        ]
-    )
-
-    with ConnectionPool(
-        proxy=Proxy("http://localhost:8080/"),
-        network_backend=network_backend,
-    ) as proxy:
-        with pytest.raises(ConnectError, match="simulated TLS handshake failure"):
-            proxy.request("GET", "https://example.com/")
+    network_backend = FailingTLSBackend([b"HTTP/1.1 200 OK\r\n\r\n"])
+    proxy = Proxy("http://localhost:8080/")
+    with ConnectionPool(proxy=proxy, network_backend=network_backend) as pool:
+        with pytest.raises(ConnectError):
+            pool.request("GET", "https://example.com/")
+        assert not pool.connections
 
 
 

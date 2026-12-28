@@ -322,25 +322,8 @@ class TunnelHTTPConnection(ConnectionInterface):
                     try:
                         stream = stream.start_tls(**kwargs)
                     except BaseException:
-                        # The CONNECT tunnel's underlying connection succeeded
-                        # and is otherwise indistinguishable from a live,
-                        # in-use connection to the pool. If the TLS upgrade
-                        # fails, close it explicitly so it doesn't linger in
-                        # the pool as a stale ACTIVE connection and leak a
-                        # connection-pool slot on every failure.
-                        #
-                        # Shielded from cancellation, same as the other
-                        # exception-path cleanups in this codebase, so a
-                        # Trio cancellation can't interrupt the close and
-                        # leave the TLS socket open. An error from the
-                        # close itself is swallowed so it can't mask the
-                        # TLS error callers are expecting; KeyboardInterrupt
-                        # and the like still propagate.
                         with ShieldCancellation():
-                            try:
-                                self._connection.close()
-                            except Exception:
-                                pass
+                            self._connection.close()
                         raise
                     trace.return_value = stream
 
