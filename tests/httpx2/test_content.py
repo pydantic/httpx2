@@ -227,6 +227,28 @@ async def test_aiterator_content() -> None:
 
 
 @pytest.mark.anyio
+async def test_non_generator_aiterator_content() -> None:
+    class Body:
+        chunks = iter([b"Hello, ", b"world!"])
+
+        def __aiter__(self) -> AsyncIterator[bytes]:
+            return self
+
+        async def __anext__(self) -> bytes:
+            try:
+                return next(self.chunks)
+            except StopIteration:
+                raise StopAsyncIteration
+
+    request = httpx2.Request(method, url, content=Body())
+    assert isinstance(request.stream, AsyncIterable)
+    assert b"".join([part async for part in request.stream]) == b"Hello, world!"
+
+    with pytest.raises(httpx2.StreamConsumed):
+        [part async for part in request.stream]
+
+
+@pytest.mark.anyio
 async def test_json_content() -> None:
     request = httpx2.Request(method, url, json={"Hello": "world!"})
     assert isinstance(request.stream, Iterable)
