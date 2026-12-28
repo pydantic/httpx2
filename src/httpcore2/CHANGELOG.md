@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 * Raise `ProxyError` for malformed SOCKS5 proxy replies, and `LocalProtocolError` for hosts, ports, or credentials too large for SOCKS5, instead of leaking `socksio.ProtocolError` and `OverflowError`.
   ([#1413](https://github.com/pydantic/httpx2/pull/1413))
+* Close the proxy connection when the TLS handshake fails after a successful `CONNECT`, instead of leaking a connection pool slot.
+  ([#1226](https://github.com/pydantic/httpx2/pull/1226))
 
 ## 2.18.3 (December 24th, 2026)
 

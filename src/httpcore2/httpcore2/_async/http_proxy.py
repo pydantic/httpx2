@@ -17,7 +17,7 @@ from .._models import (
     enforce_url,
 )
 from .._ssl import default_ssl_context
-from .._synchronization import AsyncLock
+from .._synchronization import AsyncLock, AsyncShieldCancellation
 from .._trace import Trace
 from .._types import SOCKET_OPTION, HeadersAsMapping, HeadersAsSequence
 from .connection import AsyncHTTPConnection
@@ -319,7 +319,12 @@ class AsyncTunnelHTTPConnection(AsyncConnectionInterface):
                     "timeout": timeout,
                 }
                 async with Trace("start_tls", logger, request, kwargs) as trace:
-                    stream = await stream.start_tls(**kwargs)
+                    try:
+                        stream = await stream.start_tls(**kwargs)
+                    except BaseException:
+                        with AsyncShieldCancellation():
+                            await self._connection.aclose()
+                        raise
                     trace.return_value = stream
 
                 # Determine if we should be using HTTP/1.1 or HTTP/2
