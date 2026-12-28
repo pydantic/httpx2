@@ -97,6 +97,24 @@ async def test_authenticated_socks5_request() -> None:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    "connect_reply",
+    [
+        pytest.param(b"\x05\x00\x00\x01" + bytes(4) + b"\x00\x50", id="ipv4"),
+        pytest.param(b"\x05\x00\x00\x04" + bytes(16) + b"\x00\x50", id="ipv6"),
+        pytest.param(b"\x05\x00\x00\x03\x09localhost\x00\x50", id="domain"),
+    ],
+)
+async def test_socks5_fragmented_replies(connect_reply: bytes) -> None:
+    replies = b"\x05\x02" + b"\x01\x00" + connect_reply
+    response = b"HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\nHello, world!"
+    proxy = httpcore2.Proxy("socks5://localhost:8080/", auth=(b"username", b"password"))
+    network_backend = httpcore2.AsyncMockBackend([bytes([byte]) for byte in replies] + [response])
+    async with httpcore2.AsyncConnectionPool(proxy=proxy, network_backend=network_backend) as pool:
+        assert (await pool.request("GET", "https://example.com/")).content == b"Hello, world!"
+
+
+@pytest.mark.anyio
 async def test_socks5_request_connect_failed() -> None:
     """
     Attempt to send an HTTP request via a SOCKS proxy, resulting in a connect failure.

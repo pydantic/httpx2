@@ -72,7 +72,7 @@ def _init_socks5_connection(
     stream.write(outgoing_bytes, timeout=write_timeout)
 
     # Auth method response
-    incoming_bytes = stream.read(max_bytes=4096, timeout=read_timeout)
+    incoming_bytes = _read_until(stream, 2, timeout=read_timeout)
     response = conn.receive_data(incoming_bytes)
     assert isinstance(response, socksio.socks5.SOCKS5AuthReply)
     if response.method != auth_method:
@@ -89,7 +89,7 @@ def _init_socks5_connection(
         stream.write(outgoing_bytes, timeout=write_timeout)
 
         # Username/password response
-        incoming_bytes = stream.read(max_bytes=4096, timeout=read_timeout)
+        incoming_bytes = _read_until(stream, 2, timeout=read_timeout)
         response = conn.receive_data(incoming_bytes)
         assert isinstance(response, socksio.socks5.SOCKS5UsernamePasswordReply)
         if not response.success:
@@ -101,12 +101,26 @@ def _init_socks5_connection(
     stream.write(outgoing_bytes, timeout=write_timeout)
 
     # Connect response
-    incoming_bytes = stream.read(max_bytes=4096, timeout=read_timeout)
+    incoming_bytes = _read_until(stream, 5, timeout=read_timeout)
+    # The address type (IPv4, domain name, or IPv6) sets the size of the reply.
+    reply_sizes = {b"\x01": 10, b"\x03": 7 + int.from_bytes(incoming_bytes[4:5], "big"), b"\x04": 22}
+    reply_size = reply_sizes.get(incoming_bytes[3:4], 0)
+    incoming_bytes = _read_until(stream, reply_size, timeout=read_timeout, data=incoming_bytes)
     response = conn.receive_data(incoming_bytes)
     assert isinstance(response, socksio.socks5.SOCKS5Reply)
     if response.reply_code != socksio.socks5.SOCKS5ReplyCode.SUCCEEDED:
         reply_code = REPLY_CODES.get(response.reply_code, "UNKOWN")
         raise ProxyError(f"Proxy Server could not connect: {reply_code}.")
+
+
+def _read_until(stream: NetworkStream, size: int, timeout: float | None, data: bytes = b"") -> bytes:
+    """Read until `data` holds `size` bytes, or the proxy closes the connection."""
+    while len(data) < size:
+        chunk = stream.read(max_bytes=size - len(data), timeout=timeout)
+        if not chunk:
+            break
+        data += chunk
+    return data
 
 
 class SOCKSProxy(ConnectionPool):  # pragma: no cover
