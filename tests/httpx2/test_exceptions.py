@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import pickle
 import socket
 import ssl
@@ -66,7 +67,7 @@ def test_request_attribute() -> None:
     assert exc.request == request
 
 
-def test_http_status_error_pickle() -> None:
+def test_http_status_error_pickle_and_copy() -> None:
     request = httpx2.Request("GET", "https://www.example.com")
     exc = httpx2.HTTPStatusError("Not found", request=request, response=httpx2.Response(404, request=request))
 
@@ -76,6 +77,7 @@ def test_http_status_error_pickle() -> None:
     assert str(unpickled) == "Not found"
     assert unpickled.request.url == request.url
     assert unpickled.response.status_code == 404
+    assert copy.copy(exc).response is exc.response
 
 
 @pytest.fixture

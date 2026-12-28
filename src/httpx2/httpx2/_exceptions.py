@@ -280,7 +280,7 @@ class HTTPStatusError(HTTPError):
 
     def __reduce__(self) -> tuple[Any, ...]:
         # `BaseException.__reduce__` calls `cls(*args)`, which omits the required keyword-only arguments.
-        return self.__class__.__new__, (self.__class__, *self.args), self.__dict__
+        return Exception.__new__, (self.__class__, *self.args), self.__dict__
 
 
 class InvalidURL(Exception):
