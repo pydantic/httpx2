@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## Unreleased
+
+### Fixed
+
+* Raise `ProxyError` for malformed SOCKS5 proxy replies, and `LocalProtocolError` for hosts, ports, or credentials too large for SOCKS5, instead of leaking `socksio.ProtocolError` and `OverflowError`.
+  ([#1413](https://github.com/pydantic/httpx2/pull/1413))
+
 ## 2.18.3 (December 24th, 2026)
 
 No changes since `2.18.2`. Version bumped to stay in lockstep with `httpx2`.

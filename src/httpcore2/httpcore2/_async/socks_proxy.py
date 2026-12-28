@@ -73,8 +73,7 @@ async def _init_socks5_connection(
 
     # Auth method response
     incoming_bytes = await stream.read(max_bytes=4096, timeout=read_timeout)
-    with map_exceptions({socksio.ProtocolError: ProxyError}):
-        response = conn.receive_data(incoming_bytes)
+    response = conn.receive_data(incoming_bytes)
     assert isinstance(response, socksio.socks5.SOCKS5AuthReply)
     if response.method != auth_method:
         requested = AUTH_METHODS.get(auth_method, "UNKNOWN")
@@ -85,29 +84,25 @@ async def _init_socks5_connection(
         # Username/password request
         assert auth is not None
         username, password = auth
-        with map_exceptions({OverflowError: LocalProtocolError}):
-            conn.send(socksio.socks5.SOCKS5UsernamePasswordRequest(username, password))
+        conn.send(socksio.socks5.SOCKS5UsernamePasswordRequest(username, password))
         outgoing_bytes = conn.data_to_send()
         await stream.write(outgoing_bytes, timeout=write_timeout)
 
         # Username/password response
         incoming_bytes = await stream.read(max_bytes=4096, timeout=read_timeout)
-        with map_exceptions({socksio.ProtocolError: ProxyError}):
-            response = conn.receive_data(incoming_bytes)
+        response = conn.receive_data(incoming_bytes)
         assert isinstance(response, socksio.socks5.SOCKS5UsernamePasswordReply)
         if not response.success:
             raise ProxyError("Invalid username/password")
 
     # Connect request
-    with map_exceptions({OverflowError: LocalProtocolError}):
-        conn.send(socksio.socks5.SOCKS5CommandRequest.from_address(socksio.socks5.SOCKS5Command.CONNECT, (host, port)))
+    conn.send(socksio.socks5.SOCKS5CommandRequest.from_address(socksio.socks5.SOCKS5Command.CONNECT, (host, port)))
     outgoing_bytes = conn.data_to_send()
     await stream.write(outgoing_bytes, timeout=write_timeout)
 
     # Connect response
     incoming_bytes = await stream.read(max_bytes=4096, timeout=read_timeout)
-    with map_exceptions({socksio.ProtocolError: ProxyError}):
-        response = conn.receive_data(incoming_bytes)
+    response = conn.receive_data(incoming_bytes)
     assert isinstance(response, socksio.socks5.SOCKS5Reply)
     if response.reply_code != socksio.socks5.SOCKS5ReplyCode.SUCCEEDED:
         reply_code = REPLY_CODES.get(response.reply_code, "UNKOWN")
@@ -239,8 +234,10 @@ class AsyncSocks5Connection(AsyncConnectionInterface):
                         "auth": self._proxy_auth,
                         "timeouts": timeouts,
                     }
+                    exc_map = {socksio.ProtocolError: ProxyError, OverflowError: LocalProtocolError}
                     async with Trace("setup_socks5_connection", logger, request, kwargs) as trace:
-                        await _init_socks5_connection(**kwargs)
+                        with map_exceptions(exc_map):
+                            await _init_socks5_connection(**kwargs)
                         trace.return_value = stream
 
                     # Upgrade the stream to SSL

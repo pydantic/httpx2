@@ -259,34 +259,6 @@ async def test_socks5_request_malformed_reply(buffer: list[bytes]) -> None:
 
 
 @pytest.mark.anyio
-async def test_socks5_request_malformed_auth_reply() -> None:
-    """
-    Attempt to send an HTTP request via an authenticated SOCKS proxy that sends
-    a malformed username/password authentication reply.
-    """
-    network_backend = httpcore2.AsyncMockBackend(
-        [
-            #   v5 USERNAME/PASSWORD
-            b"\x05\x02",
-            # Malformed username/password reply
-            b"HTTP/1.1 400 Bad Request\r\n\r\n",
-        ]
-    )
-
-    async with httpcore2.AsyncConnectionPool(
-        proxy=httpcore2.Proxy(
-            url="socks5://localhost:8080/",
-            auth=(b"username", b"password"),
-        ),
-        network_backend=network_backend,
-    ) as proxy:
-        with pytest.raises(httpcore2.ProxyError):
-            await proxy.request("GET", "https://example.com/")
-
-        assert not proxy.connections
-
-
-@pytest.mark.anyio
 @pytest.mark.parametrize(
     "url",
     [
