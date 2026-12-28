@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import secrets
-import sys
 from typing import Any
 
 import anyio
@@ -29,9 +29,6 @@ from httpx2.websockets._transport import (
     UnhandledASGIMessageType,
     UnhandledWebSocketEvent,
 )
-
-if sys.version_info < (3, 11):
-    from exceptiongroup import ExceptionGroup  # pragma: no cover
 
 
 @pytest.fixture
@@ -142,7 +139,6 @@ class TestASGIWebSocketAsyncNetworkStream:
             await send({"type": "websocket.accept"})
             await receive()
 
-        received: list[bytes] = []
         with anyio.fail_after(5):
             async with (
                 create_task_group() as tg,
@@ -150,15 +146,15 @@ class TestASGIWebSocketAsyncNetworkStream:
             ):
 
                 async def read() -> None:
-                    received.append(await stream.read(4096))
+                    # TODO: Expect only `ReadError` once anyio 4.16 is the minimum, older versions return EOF.
+                    with contextlib.suppress(httpcore.ReadError):
+                        assert await stream.read(4096) == b""
 
                 tg.start_soon(read)
                 await anyio.wait_all_tasks_blocked()
                 await stream.aclose()
                 with pytest.raises(httpcore.ReadError):
                     await stream.read(4096)
-
-        assert received == [b""]
 
     async def test_read_unhandled_asgi_message(self, scope: Scope) -> None:
         async def app(scope: Scope, receive: Receive, send: Send) -> None:

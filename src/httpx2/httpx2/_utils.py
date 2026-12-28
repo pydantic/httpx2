@@ -3,13 +3,15 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
-import typing
+from re import Pattern
+from typing import TYPE_CHECKING, Any
 from urllib.request import getproxies
 
 from ._exceptions import InvalidURL
-from ._types import PrimitiveData
+from ._types import AnyStr, PrimitiveData
+from ._urlparse import format_host
 
-if typing.TYPE_CHECKING:
+if TYPE_CHECKING:
     from ._urls import URL
 
 
@@ -70,10 +72,13 @@ def get_environment_proxies() -> dict[str, str | None]:
                     addr, _, subnet = hostname.partition("/")
                     mounts[f"all://[{addr}]/{subnet}"] = None
                 else:
-                    mounts[f"all://[{hostname}]"] = None
+                    mounts[f"all://{format_host(hostname)}"] = None
             elif hostname.lower() == "localhost":
                 mounts[f"all://{hostname}"] = None
             elif hostname.startswith("["):
+                mounts[f"all://{hostname}"] = None
+            elif hostname.startswith("*.") and "/" not in hostname:
+                # NO_PROXY=*.google.com is treated like .google.com
                 mounts[f"all://{hostname}"] = None
             elif "/" not in hostname:
                 mounts[f"all://*{hostname}"] = None
@@ -95,43 +100,36 @@ def to_str(value: str | bytes, encoding: str = "utf-8") -> str:
     return value if isinstance(value, str) else value.decode(encoding)
 
 
-def to_bytes_or_str(value: str, match_type_of: typing.AnyStr) -> typing.AnyStr:
+def to_bytes_or_str(value: str, match_type_of: AnyStr) -> AnyStr:
     return value if isinstance(match_type_of, str) else value.encode()
 
 
-def peek_filelike_length(stream: typing.Any) -> int | None:
+def peek_filelike_length(stream: Any) -> int | None:
     """
     Given a file-like stream object, return its length in number of bytes
     without reading it into memory.
     """
+    # Not `os.fstat()`: for a pipe or a `gzip` file it doesn't match what `read()` returns.
     try:
-        # Is it an actual file?
-        fd = stream.fileno()
-        # Yup, seems to be an actual file.
-        length = os.fstat(fd).st_size
+        offset = stream.tell()
+        length: int = stream.seek(0, os.SEEK_END)
     except (AttributeError, OSError):
-        # No... Maybe it's something that supports random access, like `io.BytesIO`?
-        try:
-            # Assuming so, go to end of stream to figure out its length,
-            # then put it back in place.
-            offset = stream.tell()
-            length = stream.seek(0, os.SEEK_END)
-            stream.seek(offset)
-        except (AttributeError, OSError):
-            # Not even that? Sorry, we're doomed...
-            return None
+        return None
+    # Outside the `try`: a gzip stream over a pipe can't rewind, and its data is already consumed.
+    stream.seek(offset)
 
     return length
 
 
-def peek_filelike_remaining_length(stream: typing.Any) -> int | None:
+def peek_filelike_remaining_length(stream: Any) -> int | None:
     """Return the remaining byte length without changing the stream position."""
     try:
         offset: int = stream.tell()
         length: int = stream.seek(0, os.SEEK_END)
-        stream.seek(offset)
     except (AttributeError, OSError):
         return None
+    # Outside the `try`: a gzip stream over a pipe can't rewind, and its data is already consumed.
+    stream.seek(offset)
 
     return max(0, length - offset)
 
@@ -206,7 +204,7 @@ class URLPattern:
         self.host = "" if url.host == "*" else url.host
         self.port = url.port
         if self.network is not None:
-            self.host_regex: typing.Pattern[str] | None = None
+            self.host_regex: Pattern[str] | None = None
         elif not url.host or url.host == "*":
             self.host_regex = None
         elif url.host.startswith("*."):
@@ -262,7 +260,7 @@ class URLPattern:
     def __lt__(self, other: URLPattern) -> bool:
         return self.priority < other.priority
 
-    def __eq__(self, other: typing.Any) -> bool:
+    def __eq__(self, other: object) -> bool:
         return isinstance(other, URLPattern) and self.pattern == other.pattern
 
 

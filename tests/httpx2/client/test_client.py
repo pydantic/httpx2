@@ -1,14 +1,16 @@
 from __future__ import annotations
 
-import typing
+from collections.abc import AsyncIterator
 from datetime import timedelta
+from types import TracebackType
+from typing import TYPE_CHECKING, Self
 
 import chardet
 import pytest
 
 import httpx2
 
-if typing.TYPE_CHECKING:
+if TYPE_CHECKING:
     from conftest import TestServer
 
 
@@ -38,13 +40,27 @@ def test_get(server: TestServer) -> None:
     [
         pytest.param("invalid://example.org", id="scheme-not-http(s)"),
         pytest.param("://example.org", id="no-scheme"),
-        pytest.param("http://", id="no-host"),
     ],
 )
 def test_get_invalid_url(server: TestServer, url: str) -> None:
     with httpx2.Client() as client:
         with pytest.raises((httpx2.UnsupportedProtocol, httpx2.LocalProtocolError)):
             client.get(url)
+
+
+@pytest.mark.parametrize("url", ["http://", "https:/example.org"])
+@pytest.mark.parametrize("base_url", ["", "https://www.example.com/"])
+def test_get_url_with_scheme_and_no_host(base_url: str, url: str) -> None:
+    with httpx2.Client(base_url=base_url) as client:
+        with pytest.raises(httpx2.InvalidURL, match="URL has a scheme but no host"):
+            client.get(url)
+
+
+def test_url_with_no_host_error_hides_password() -> None:
+    with httpx2.Client() as client:
+        with pytest.raises(httpx2.InvalidURL) as exc_info:
+            client.get("https://user:secret@")
+    assert "secret" not in str(exc_info.value)
 
 
 def test_build_request(server: TestServer) -> None:
@@ -125,7 +141,7 @@ def test_raw_iterator(server: TestServer) -> None:
 
 
 def test_cannot_stream_async_request(server: TestServer) -> None:
-    async def hello_world() -> typing.AsyncIterator[bytes]:  # pragma: no cover
+    async def hello_world() -> AsyncIterator[bytes]:  # pragma: no cover
         yield b"Hello, "
         yield b"world!"
 
@@ -249,13 +265,18 @@ def test_context_managed_transport() -> None:
             # might want to additionally override `__enter__`/`__exit__`.
             self.events.append("transport.close")
 
-        def __enter__(self) -> Transport:
+        def __enter__(self) -> Self:
             super().__enter__()
             self.events.append("transport.__enter__")
             return self
 
-        def __exit__(self, *args: typing.Any) -> None:
-            super().__exit__(*args)
+        def __exit__(
+            self,
+            exc_type: type[BaseException] | None = None,
+            exc_value: BaseException | None = None,
+            traceback: TracebackType | None = None,
+        ) -> None:
+            super().__exit__(exc_type, exc_value, traceback)
             self.events.append("transport.__exit__")
 
     transport = Transport()
@@ -282,13 +303,18 @@ def test_context_managed_transport_and_mount() -> None:
             # might want to additionally override `__enter__`/`__exit__`.
             self.events.append(f"{self.name}.close")
 
-        def __enter__(self) -> Transport:
+        def __enter__(self) -> Self:
             super().__enter__()
             self.events.append(f"{self.name}.__enter__")
             return self
 
-        def __exit__(self, *args: typing.Any) -> None:
-            super().__exit__(*args)
+        def __exit__(
+            self,
+            exc_type: type[BaseException] | None = None,
+            exc_value: BaseException | None = None,
+            traceback: TracebackType | None = None,
+        ) -> None:
+            super().__exit__(exc_type, exc_value, traceback)
             self.events.append(f"{self.name}.__exit__")
 
     transport = Transport(name="transport")
@@ -310,6 +336,25 @@ def test_context_managed_transport_and_mount() -> None:
 
 def hello_world(request: httpx2.Request) -> httpx2.Response:
     return httpx2.Response(200, text="Hello, world!")
+
+
+def test_elapsed_is_set_for_a_preloaded_response() -> None:
+    with httpx2.Client(transport=httpx2.MockTransport(hello_world)) as client:
+        response = client.get("http://example.com")
+
+    assert response.elapsed >= timedelta(0)
+
+
+def test_elapsed_set_by_the_transport_is_kept() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        response = httpx2.Response(200)
+        response.elapsed = timedelta(seconds=3)
+        return response
+
+    with httpx2.Client(transport=httpx2.MockTransport(handler)) as client:
+        response = client.get("http://example.com")
+
+    assert response.elapsed == timedelta(seconds=3)
 
 
 def test_client_closed_state_using_implicit_open() -> None:
@@ -390,6 +435,10 @@ def test_mounted_transport() -> None:
     assert response.json() == {"app": "unmounted"}
 
     response = client.get("custom://www.example.com")
+    assert response.status_code == 200
+    assert response.json() == {"app": "mounted"}
+
+    response = client.get("custom:///path")
     assert response.status_code == 200
     assert response.json() == {"app": "mounted"}
 

@@ -1,4 +1,6 @@
-import typing
+import asyncio
+from collections.abc import Iterable
+from typing import Any
 from unittest.mock import patch
 
 import anyio
@@ -78,7 +80,7 @@ class SlowWriteBackend(httpcore2.AsyncNetworkBackend):
         port: int,
         timeout: float | None = None,
         local_address: str | None = None,
-        socket_options: typing.Iterable[httpcore2.SOCKET_OPTION] | None = None,
+        socket_options: Iterable[httpcore2.SOCKET_OPTION] | None = None,
     ) -> httpcore2.AsyncNetworkStream:
         return SlowWriteStream()
 
@@ -93,7 +95,7 @@ class SlowReadBackend(httpcore2.AsyncNetworkBackend):
         port: int,
         timeout: float | None = None,
         local_address: str | None = None,
-        socket_options: typing.Iterable[httpcore2.SOCKET_OPTION] | None = None,
+        socket_options: Iterable[httpcore2.SOCKET_OPTION] | None = None,
     ) -> httpcore2.AsyncNetworkStream:
         return SlowReadStream(self._buffer)
 
@@ -148,7 +150,7 @@ async def test_connection_pool_cancellation_during_waiting_for_connection() -> N
     discarded and no longer remains in the pool.
     """
 
-    async def wait_for_connection(self: typing.Any, *args: typing.Any, **kwargs: typing.Any) -> None:
+    async def wait_for_connection(self: Any, *args: Any, **kwargs: Any) -> None:
         await anyio.sleep(999)
 
     with patch(
@@ -159,6 +161,27 @@ async def test_connection_pool_cancellation_during_waiting_for_connection() -> N
             with anyio.move_on_after(0.01):
                 await pool.request("GET", "http://example.com")
             assert not pool.connections
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])
+async def test_connection_pool_task_cancellation_during_response_close() -> None:
+    """
+    `Task.cancel()` bypasses AnyIO's shielding, and should not stop a waiting request from getting the connection slot.
+    """
+    network_backend = SlowReadBackend(
+        [b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n", b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK"]
+    )
+    async with httpcore2.AsyncConnectionPool(network_backend=network_backend, max_connections=1) as pool:
+        request = httpcore2.Request("GET", "http://example.com/", headers={"Host": "example.com"})
+        response = await pool.handle_async_request(request)
+        waiting = asyncio.create_task(pool.request("GET", "http://example.com/", extensions={"timeout": {"pool": 1}}))
+        closing = asyncio.create_task(response.aclose())
+        await asyncio.sleep(0)
+        closing.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await closing
+        assert (await waiting).content == b"OK"
 
 
 @pytest.mark.anyio
@@ -173,6 +196,35 @@ async def test_h11_timeout_during_request() -> None:
         with anyio.move_on_after(0.01):
             await conn.request("GET", "http://example.com")
         assert conn.is_closed()
+
+
+@pytest.mark.anyio
+async def test_h11_cancellation_while_closing_disconnected_idle_connection() -> None:
+    """
+    A cancellation while closing an idle HTTP/1.1 connection that the server
+    disconnected should still close the network stream.
+    """
+    scope = anyio.CancelScope()
+    closed = False
+
+    class DisconnectedStream(httpcore2.AsyncMockStream):
+        def get_extra_info(self, info: str) -> Any:
+            return True if info == "is_readable" else super().get_extra_info(info)
+
+        async def aclose(self) -> None:
+            scope.cancel()
+            await anyio.lowlevel.checkpoint()
+            nonlocal closed
+            closed = True
+
+    origin = httpcore2.Origin(b"http", b"example.com", 80)
+    stream = DisconnectedStream([b"HTTP/1.1 200 OK\r\n", b"Content-Length: 0\r\n", b"\r\n"])
+    conn = httpcore2.AsyncHTTP11Connection(origin, stream)
+    await conn.request("GET", "http://example.com")
+    with scope:
+        with pytest.raises(httpcore2.ConnectionNotAvailable):
+            await conn.request("GET", "http://example.com")
+    assert closed
 
 
 @pytest.mark.anyio
@@ -243,7 +295,7 @@ async def test_h2_queued_request_after_stream_limit_decrease(cancel_waiter: bool
         with anyio.fail_after(2):
             async with conn.stream("GET", "https://example.com/a") as response_a:
 
-                async def trace(name: str, info: dict[str, typing.Any]) -> None:
+                async def trace(name: str, info: dict[str, Any]) -> None:
                     if name == "http2.receive_remote_settings.started" and not close_before_settings:
                         await response_a.aclose()
                         await anyio.wait_all_tasks_blocked()

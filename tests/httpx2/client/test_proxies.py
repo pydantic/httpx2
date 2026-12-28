@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import typing
+from typing import Any
 
 import pytest
 
@@ -212,6 +212,12 @@ def test_unsupported_proxy_scheme() -> None:
             {"ALL_PROXY": "http://localhost:123", "NO_PROXY": ".example1.com"},
             None,
         ),
+        # Not proxied for subdomains matching NO_PROXY, with a leading "*.".
+        (
+            "https://www.example4.com",
+            {"ALL_PROXY": "http://localhost:123", "NO_PROXY": "*.example4.com"},
+            None,
+        ),
         # Proxied, because NO_PROXY subdomains only match if "." separated.
         (
             "https://www.example2.com",
@@ -227,6 +233,12 @@ def test_unsupported_proxy_scheme() -> None:
         (
             "http://[fe80::1]",
             {"ALL_PROXY": "http://localhost:123", "NO_PROXY": "[fe80::]/64"},
+            None,
+        ),
+        # Not proxied when NO_PROXY names an IPv6 zone that starts with "25".
+        (
+            "http://[fe80::1%25251]",
+            {"ALL_PROXY": "http://localhost:123", "NO_PROXY": "fe80::1%251"},
             None,
         ),
         # Proxied for addresses outside a NO_PROXY network.
@@ -252,7 +264,7 @@ def test_unsupported_proxy_scheme() -> None:
 @pytest.mark.parametrize("client_class", [httpx2.Client, httpx2.AsyncClient])
 def test_proxies_environ(
     monkeypatch: pytest.MonkeyPatch,
-    client_class: type[typing.Any],
+    client_class: type[Any],
     url: str,
     env: dict[str, str],
     expected: str | None,
@@ -318,3 +330,31 @@ def test_scheme_mount_takes_priority_over_equal_network_mount() -> None:
 def test_mount_with_invalid_network() -> None:
     with pytest.raises(httpx2.InvalidURL):
         httpx2.Client(mounts={"all://127.0.0.1:8080/8": httpx2.HTTPTransport()})
+
+
+def test_transport_options_forwarded_to_http_proxy_pool() -> None:
+    for transport in (
+        httpx2.HTTPTransport(
+            proxy="http://127.0.0.1",
+            uds="/tmp/socket.uds",
+            local_address="0.0.0.0",
+            retries=3,
+        ),
+        httpx2.AsyncHTTPTransport(
+            proxy="http://127.0.0.1",
+            uds="/tmp/socket.uds",
+            local_address="0.0.0.0",
+            retries=3,
+        ),
+    ):
+        assert transport._pool._uds == "/tmp/socket.uds"
+        assert transport._pool._local_address == "0.0.0.0"
+        assert transport._pool._retries == 3
+
+
+def test_transport_retries_forwarded_to_socks_proxy_pool() -> None:
+    for transport in (
+        httpx2.HTTPTransport(proxy="socks5://127.0.0.1", retries=3),
+        httpx2.AsyncHTTPTransport(proxy="socks5://127.0.0.1", retries=3),
+    ):
+        assert transport._pool._retries == 3

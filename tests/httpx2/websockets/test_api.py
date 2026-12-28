@@ -5,7 +5,7 @@ import queue
 import sys
 import threading
 import time
-import typing
+from typing import Any
 from unittest.mock import MagicMock, call, patch
 
 import anyio
@@ -357,7 +357,7 @@ class TestReceive:
     )
     async def test_receive_oversized_fragmented_message(
         self,
-        fragment_event: wsproto.events.Message[typing.Any],
+        fragment_event: wsproto.events.Message[Any],
     ) -> None:
         server_connection = wsproto.connection.Connection(wsproto.connection.ConnectionType.SERVER)
         fragments = [server_connection.send(fragment_event) for _ in range(3)]
@@ -392,7 +392,7 @@ class TestReceive:
     )
     async def test_async_receive_oversized_fragmented_message(
         self,
-        fragment_event: wsproto.events.Message[typing.Any],
+        fragment_event: wsproto.events.Message[Any],
     ) -> None:
         server_connection = wsproto.connection.Connection(wsproto.connection.ConnectionType.SERVER)
         fragments = [server_connection.send(fragment_event) for _ in range(3)]
@@ -580,6 +580,43 @@ class TestReceivePing:
             wsproto.events.Pong(b"SERVER_PING"),
             wsproto.events.CloseConnection(1000, ""),
         ]
+
+    async def test_async_receive_ping_with_buffered_messages(self) -> None:
+        class MockAsyncNetworkStream(AsyncNetworkStream):
+            def __init__(self) -> None:
+                self.connection = wsproto.connection.Connection(wsproto.connection.ConnectionType.SERVER)
+                self.events_to_send = [
+                    wsproto.events.TextMessage("first"),
+                    wsproto.events.Ping(b"first"),
+                    wsproto.events.TextMessage("second"),
+                    wsproto.events.Ping(b"second"),
+                    wsproto.events.CloseConnection(1000),
+                ]
+
+            async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+                try:
+                    event = self.events_to_send.pop(0)
+                    return self.connection.send(event)
+                except IndexError:  # pragma: no cover
+                    raise httpcore.ReadError()
+
+            async def write(self, buffer: bytes, timeout: float | None = None) -> None:
+                self.connection.receive_data(buffer)
+
+            async def aclose(self) -> None:
+                pass
+
+        stream = MockAsyncNetworkStream()
+        async with AsyncWebSocketSession(stream, queue_size=1, keepalive_ping_interval_seconds=None) as session:
+            await anyio.wait_all_tasks_blocked()
+            assert list(stream.connection.events()) == [wsproto.events.Pong(b"first")]
+            assert await session.receive_text(timeout=1) == "first"
+
+            await anyio.wait_all_tasks_blocked()
+            assert list(stream.connection.events()) == [wsproto.events.Pong(b"second")]
+            assert await session.receive_text(timeout=1) == "second"
+
+        assert list(stream.connection.events()) == [wsproto.events.CloseConnection(1000, "")]
 
     async def test_receive_unsolicited_pong(self) -> None:
         class MockNetworkStream(NetworkStream):
@@ -974,7 +1011,7 @@ async def test_threads_wont_hang(server_factory: ServerFactoryFixture) -> None:
         for _ in range(100):
             if len(session_threads()) == expected:
                 return
-            time.sleep(0.05)
+            time.sleep(0.05)  # pragma: no cover - only runs if the threads are still exiting
         assert len(session_threads()) == expected  # pragma: no cover
 
     with server_factory(websocket_endpoint) as socket:

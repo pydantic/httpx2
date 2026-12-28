@@ -5,11 +5,10 @@ Unit tests for auth classes also exist in tests/test_auth.py
 """
 
 import hashlib
-import netrc
 import os
-import sys
 import threading
-import typing
+from collections.abc import AsyncGenerator, AsyncIterator, Generator
+from typing import Any, cast
 from urllib.request import parse_keqv_list
 
 import anyio
@@ -91,7 +90,7 @@ class RepeatAuth(httpx2.Auth):
     def __init__(self, repeat: int) -> None:
         self.repeat = repeat
 
-    def auth_flow(self, request: httpx2.Request) -> typing.Generator[httpx2.Request, httpx2.Response, None]:
+    def auth_flow(self, request: httpx2.Request) -> Generator[httpx2.Request, httpx2.Response, None]:
         nonces: list[str] = []
 
         for index in range(self.repeat):
@@ -116,7 +115,7 @@ class ResponseBodyAuth(httpx2.Auth):
     def __init__(self, token: str) -> None:
         self.token = token
 
-    def auth_flow(self, request: httpx2.Request) -> typing.Generator[httpx2.Request, httpx2.Response, None]:
+    def auth_flow(self, request: httpx2.Request) -> Generator[httpx2.Request, httpx2.Response, None]:
         request.headers["Authorization"] = self.token
         response = yield request
         data = response.text
@@ -134,12 +133,12 @@ class SyncOrAsyncAuth(httpx2.Auth):
         self._lock = threading.Lock()
         self._async_lock = anyio.Lock()
 
-    def sync_auth_flow(self, request: httpx2.Request) -> typing.Generator[httpx2.Request, httpx2.Response, None]:
+    def sync_auth_flow(self, request: httpx2.Request) -> Generator[httpx2.Request, httpx2.Response, None]:
         with self._lock:
             request.headers["Authorization"] = "sync-auth"
         yield request
 
-    async def async_auth_flow(self, request: httpx2.Request) -> typing.AsyncGenerator[httpx2.Request, httpx2.Response]:
+    async def async_auth_flow(self, request: httpx2.Request) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
         async with self._async_lock:
             request.headers["Authorization"] = "async-auth"
         yield request
@@ -248,21 +247,6 @@ def test_netrc_auth_credentials_do_not_exist() -> None:
 
     assert response.status_code == 200
     assert response.json() == {"auth": None}
-
-
-@pytest.mark.skipif(
-    sys.version_info >= (3, 11),
-    reason="netrc files without a password are valid from Python >= 3.11",
-)
-def test_netrc_auth_nopassword_parse_error() -> None:  # pragma: no cover
-    """
-    Python has different netrc parsing behaviours with different versions.
-    For Python < 3.11 a netrc file with no password is invalid. In this case
-    we want to allow the parse error to be raised.
-    """
-    netrc_file = str(FIXTURES_DIR / ".netrc-nopassword")
-    with pytest.raises(netrc.NetrcParseError):
-        httpx2.NetRCAuth(netrc_file)
 
 
 @pytest.mark.anyio
@@ -413,7 +397,7 @@ async def test_digest_auth(algorithm: str, expected_hash_length: int, expected_r
     assert response.status_code == 200
     assert len(response.history) == 1
 
-    authorization = typing.cast(dict[str, typing.Any], response.json())["auth"]
+    authorization = cast(dict[str, Any], response.json())["auth"]
     scheme, _, fields = authorization.partition(" ")
     assert scheme == "Digest"
 
@@ -444,7 +428,7 @@ async def test_digest_auth_no_specified_qop() -> None:
     assert response.status_code == 200
     assert len(response.history) == 1
 
-    authorization = typing.cast(dict[str, typing.Any], response.json())["auth"]
+    authorization = cast(dict[str, Any], response.json())["auth"]
     scheme, _, fields = authorization.partition(" ")
     assert scheme == "Digest"
 
@@ -559,6 +543,37 @@ async def test_digest_auth_resets_nonce_count_after_401() -> None:
     assert first_nc == second_nc  # ensures the nonce count is reset when the authentication failed
 
 
+def test_digest_auth_returns_challenge_from_cross_origin_redirect() -> None:
+    requests: list[httpx2.Request] = []
+
+    def app(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        if request.url.host == "other.example.org":
+            return httpx2.Response(401, headers={"WWW-Authenticate": 'Digest realm="other", nonce="other"'})
+        if "Authorization" not in request.headers:
+            return httpx2.Response(401, headers={"WWW-Authenticate": 'Digest realm="example", nonce="example"'})
+        if request.method == "GET":
+            return httpx2.Response(200)
+        return httpx2.Response(303, headers={"Location": "https://other.example.org/"})
+
+    auth = httpx2.DigestAuth(username="user", password="password123")
+    with httpx2.Client(transport=httpx2.MockTransport(app), auth=auth, follow_redirects=True) as client:
+        client.get("https://example.org/")
+        requests.clear()
+
+        response = client.post("https://example.org/", content=b"data")
+        assert response.status_code == 401
+        assert response.url == "https://other.example.org/"
+        assert [(request.method, request.url.host) for request in requests] == [
+            ("POST", "example.org"),
+            ("GET", "other.example.org"),
+        ]
+
+        response = client.get("https://example.org/")
+        assert response.status_code == 200
+        assert 'nonce="example"' in response.request.headers["Authorization"]
+
+
 @pytest.mark.parametrize(
     "auth_header",
     [
@@ -664,7 +679,7 @@ async def test_digest_auth_unavailable_streaming_body() -> None:
     auth = httpx2.DigestAuth(username="user", password="password123")
     app = DigestApp()
 
-    async def streaming_body() -> typing.AsyncIterator[bytes]:
+    async def streaming_body() -> AsyncIterator[bytes]:
         yield b"Example request body"  # pragma: no cover
 
     async with httpx2.AsyncClient(transport=ConsumeBodyTransport(app)) as client:
