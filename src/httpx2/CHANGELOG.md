@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
-* Ignore the `punycode` and `idna` charsets declared by a response, since they are hostname encodings rather than text charsets. `response.charset_encoding` still reports the declared charset, and `default_encoding` is used to decode the text. To decode with one of them, set `response.encoding` before reading the text.
+* Ignore the `punycode` and `idna` charsets declared by a response, since they are hostname encodings rather than text charsets. `response.charset_encoding` still reports the declared charset, and `default_encoding` is used to decode the text. To decode a trusted response as `punycode`, set `response.encoding = "punycode"` before reading the text.
   ([#1442](https://github.com/pydantic/httpx2/pull/1442))
 
 ## 2.18.3 (December 24th, 2026)
