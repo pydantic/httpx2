@@ -1,3 +1,7 @@
+---
+description: "Enable HTTP/2 in httpcore2, check which version a response used, and see how it is negotiated over HTTPS or enforced when you know the server supports it."
+---
+
 # HTTP/2
 
 HTTP/2 is a major new iteration of the HTTP protocol, that provides a more efficient transport, with potential performance benefits. HTTP/2 does not change the core semantics of the request or response, but alters the way that data is sent to and from the server.

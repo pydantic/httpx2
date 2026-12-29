@@ -1,3 +1,7 @@
+---
+description: "Common HTTPX2 proxy problems in Python: fix handshake timeouts on HTTPS requests, and see why connecting to the proxy itself over HTTPS can fail."
+---
+
 # Troubleshooting
 
 This page lists some common problems or issues you could encounter while developing with HTTPX, as well as possible solutions.

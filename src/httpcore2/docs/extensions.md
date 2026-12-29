@@ -1,3 +1,7 @@
+---
+description: "Use httpcore2 request and response extensions to set timeouts, trace connection events, change the SNI hostname, or reach the raw network stream."
+---
+
 # Extensions
 
 The request/response API used by `httpcore2` is kept deliberately simple and explicit.

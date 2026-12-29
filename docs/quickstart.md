@@ -1,3 +1,7 @@
+---
+description: "Make your first requests with HTTPX2 in Python: query parameters, JSON, form and file uploads, headers, cookies, streaming, redirects, and timeouts."
+---
+
 # QuickStart
 
 First, start by importing HTTPX:

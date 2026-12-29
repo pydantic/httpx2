@@ -1,3 +1,7 @@
+---
+description: "The exceptions httpcore2 can raise when sending a request in Python: timeouts, network errors, protocol errors, proxy errors, and unsupported protocols."
+---
+
 # Exceptions
 
 The following exceptions may be raised when sending a request:

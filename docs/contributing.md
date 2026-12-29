@@ -1,3 +1,7 @@
+---
+description: "How to contribute to HTTPX2: start a discussion for bugs and features, set up a development environment, and run the tests, linting, and docs site."
+---
+
 # Contributing
 
 Thank you for being interested in contributing to HTTPX2.

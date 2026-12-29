@@ -1,3 +1,7 @@
+---
+description: "Set, change, or disable HTTPX2 timeouts for one request or a whole client, and tune the connect, read, write, and pool timeouts separately in Python."
+---
+
 HTTPX is careful to enforce timeouts everywhere by default.
 
 The default behavior is to raise a `TimeoutException` after 5 seconds of

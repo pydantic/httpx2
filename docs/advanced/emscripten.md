@@ -1,5 +1,6 @@
 ---
 template: pyodide.html
+description: "Run HTTPX2 on WebAssembly with Pyodide or emscripten-forge, and see how sync and async requests are sent in the browser and in Node."
 ---
 
 # Emscripten Support

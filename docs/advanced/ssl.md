@@ -1,3 +1,7 @@
+---
+description: "Configure SSL verification in HTTPX2: use the system trust store or your own CA bundle, add client certificates, and call local servers over HTTPS."
+---
+
 When making a request over HTTPS, HTTPX needs to verify the identity of the requested host. To do this, it uses a bundle of SSL certificates (a.k.a. CA bundle) delivered by a trusted certificate authority (CA).
 
 ### Enabling and disabling verification

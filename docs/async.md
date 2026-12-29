@@ -1,3 +1,7 @@
+---
+description: "Make async HTTP requests in Python with the HTTPX2 AsyncClient: open and close clients, stream requests and responses, and run on asyncio, Trio, or AnyIO."
+---
+
 # Async Support
 
 HTTPX offers a standard synchronous API by default, but also gives you

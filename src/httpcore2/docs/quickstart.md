@@ -1,3 +1,7 @@
+---
+description: "Send your first request with httpcore2 in Python: pass headers and a body, stream the response, and learn when to use a connection pool instead."
+---
+
 # Quickstart
 
 For convenience, the `httpcore2` package provides a couple of top-level functions that you can use for sending HTTP requests. You probably don't want to integrate against functions if you're writing a library that uses `httpcore2`, but you might find them useful for testing `httpcore2` from the command-line, or if you're writing a simple script that doesn't require any of the connection pooling or advanced configuration that `httpcore2` offers.

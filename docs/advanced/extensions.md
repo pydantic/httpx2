@@ -1,3 +1,7 @@
+---
+description: "Use HTTPX2 request and response extensions to trace transport events, set the SNI hostname, and read the HTTP version or the raw network stream."
+---
+
 # Extensions
 
 Request and response extensions provide a untyped space where additional information may be added.

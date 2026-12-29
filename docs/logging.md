@@ -1,3 +1,7 @@
+---
+description: "See what HTTPX2 does on the network with Python's standard logging: turn on debug output, and configure the httpx2 and httpcore2 loggers separately."
+---
+
 # Logging
 
 If you need to inspect the internal behaviour of `httpx2`, you can use Python's standard logging to output information about the underlying network behaviour.

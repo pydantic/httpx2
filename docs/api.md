@@ -1,3 +1,7 @@
+---
+description: "Reference for the HTTPX2 Python API: request functions, Client and AsyncClient, and the Request, Response, URL, Headers, Cookies, and Proxy classes."
+---
+
 # Developer Interface
 
 ## Helper Functions

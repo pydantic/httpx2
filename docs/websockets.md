@@ -1,3 +1,7 @@
+---
+description: "Open WebSocket connections in Python with HTTPX2: send and receive messages, set subprotocols and keepalive pings, handle errors, and test ASGI apps."
+---
+
 # WebSockets
 
 [WebSockets][mdn] provide a full-duplex communication channel between the client and the server over a single long-lived connection, allowing both sides to send messages at any time. HTTPX has native support for them through `client.websocket()`.

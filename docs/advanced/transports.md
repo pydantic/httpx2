@@ -1,3 +1,7 @@
+---
+description: "Customize how HTTPX2 sends requests: add connection retries, call WSGI and ASGI apps directly, mock responses in tests, and route URLs to transports."
+---
+
 HTTPX's `Client` also accepts a `transport` argument. This argument allows you
 to provide a custom Transport object that will be used to perform the actual
 sending of the requests.
