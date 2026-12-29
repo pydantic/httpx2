@@ -4,7 +4,7 @@ import dataclasses
 import os
 from typing import TYPE_CHECKING, SupportsFloat
 
-from ._models import Headers
+from ._models import Headers, _obfuscate_sensitive_headers
 from ._types import CertTypes, HeaderTypes, TimeoutTypes
 from ._urls import URL
 
@@ -205,11 +205,12 @@ class Proxy:
     def __repr__(self) -> str:
         # The authentication is represented with the password component masked.
         auth = (self.auth[0], "********") if self.auth else None
+        headers = dict(_obfuscate_sensitive_headers(self.headers.items()))
 
         # Build a nice concise representation.
         url_str = f"{str(self.url)!r}"
         auth_str = f", auth={auth!r}" if auth else ""
-        headers_str = f", headers={dict(self.headers)!r}" if self.headers else ""
+        headers_str = f", headers={headers!r}" if headers else ""
         return f"Proxy({url_str}{auth_str}{headers_str})"
 
 

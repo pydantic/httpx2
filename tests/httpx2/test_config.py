@@ -205,6 +205,16 @@ def test_proxy_with_auth_from_url() -> None:
     assert repr(proxy) == "Proxy('https://example.com', auth=('username', '********'))"
 
 
+def test_proxy_with_headers() -> None:
+    headers = {"Proxy-Authorization": "Bearer secret", "X-Custom": "value"}
+    proxy = httpx2.Proxy("https://example.com", headers=headers)
+
+    assert proxy.headers == headers
+    assert (
+        repr(proxy) == "Proxy('https://example.com', headers={'proxy-authorization': '[secure]', 'x-custom': 'value'})"
+    )
+
+
 def test_invalid_proxy_scheme() -> None:
     with pytest.raises(ValueError):
         httpx2.Proxy("invalid://example.com")
