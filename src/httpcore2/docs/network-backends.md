@@ -1,3 +1,7 @@
+---
+description: "Choose how httpcore2 reaches the network: select the default or async backend, mock the network in tests, or write your own backend in Python."
+---
+
 # Network Backends
 
 The API layer at which `httpcore2` interacts with the network is described as the network backend. Various backend implementations are provided, allowing `httpcore2` to handle networking in different runtime contexts.

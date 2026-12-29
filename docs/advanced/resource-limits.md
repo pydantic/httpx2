@@ -1,3 +1,7 @@
+---
+description: "Control the HTTPX2 connection pool in Python with httpx2.Limits: the maximum connections, keep-alive connections, and how long idle ones stay open."
+---
+
 You can control the connection pool size using the `limits` keyword
 argument on the client. It takes instances of `httpx2.Limits` which define:
 

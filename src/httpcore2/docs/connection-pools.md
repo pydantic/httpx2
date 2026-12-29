@@ -1,3 +1,7 @@
+---
+description: "Reuse connections in Python with an httpcore2 ConnectionPool: set its size, SSL, and HTTP versions, manage its lifespan, and share it between threads."
+---
+
 # Connection Pools
 
 While the top-level API provides convenience functions for working with `httpcore2`,

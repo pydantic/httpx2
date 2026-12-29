@@ -1,3 +1,7 @@
+---
+description: "Maintained packages that work with HTTPX2: pytest mocking, client certificates, circuit breakers, OAuth, Kerberos and SSPI authentication, and VCR.py."
+---
+
 # Third Party Packages
 
 These maintained packages integrate with HTTPX2.

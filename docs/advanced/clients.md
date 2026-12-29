@@ -1,3 +1,7 @@
+---
+description: "Use an HTTPX2 Client in Python to reuse connections, share headers and settings across requests, and track upload and download progress."
+---
+
 !!! hint
     If you are coming from Requests, `httpx2.Client()` is what you can use instead of `requests.Session()`.
 

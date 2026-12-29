@@ -1,3 +1,7 @@
+---
+description: "Move a Python app or library from httpx to httpx2: swap the dependency and the import, see what changed, and support both if you maintain a package."
+---
+
 # Migrating from HTTPX
 
 So, you have an application (or a library) using `httpx`, and you want to move to `httpx2`.

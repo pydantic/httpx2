@@ -1,3 +1,7 @@
+---
+description: "How HTTPX2 decodes response.text: the charset from the Content-Type header, the UTF-8 default, setting an explicit encoding, or auto-detecting it."
+---
+
 When accessing `response.text`, we need to decode the response bytes into a unicode text representation.
 
 By default `httpx2` will use `"charset"` information included in the response `Content-Type` header to determine how the response bytes should be decoded into text.

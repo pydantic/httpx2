@@ -1,3 +1,7 @@
+---
+description: "Send httpcore2 requests through HTTP or SOCKS proxies in Python, using forwarding or tunnelling, with proxy authentication and SSL settings."
+---
+
 # Proxies
 
 The `httpcore2` package provides support for HTTP proxies, using either "HTTP Forwarding" or "HTTP Tunnelling". Forwarding is a proxy mechanism for sending requests to `http` URLs via an intermediate proxy. Tunnelling is a proxy mechanism for sending requests to `https` URLs via an intermediate proxy.

@@ -1,3 +1,7 @@
+---
+description: "Run your own code on every HTTPX2 request and response with client event hooks, for logging, monitoring, tracing, or raising on error responses."
+---
+
 HTTPX allows you to register "event hooks" with the client, that are called
 every time a particular type of event takes place.
 

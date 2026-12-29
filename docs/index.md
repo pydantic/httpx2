@@ -1,5 +1,6 @@
 ---
 title: HTTPX2
+description: "HTTPX2 is an HTTP client for Python with sync and async APIs, HTTP/1.1 and HTTP/2, and native WebSockets: the continuation of HTTPX, by Pydantic."
 ---
 
 [![Test Suite](https://github.com/pydantic/httpx2/workflows/Test%20Suite/badge.svg)](https://github.com/pydantic/httpx2/actions)

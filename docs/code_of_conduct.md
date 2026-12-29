@@ -1,3 +1,7 @@
+---
+description: "The HTTPX2 code of conduct: the behavior expected in the project's online spaces, what is not acceptable, and how to report a violation privately."
+---
+
 # Code of Conduct
 
 We expect contributors to our projects and online spaces to follow [the Python Software Foundation’s Code of Conduct](https://www.python.org/psf/conduct/).

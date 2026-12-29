@@ -1,3 +1,7 @@
+---
+description: "Inspect what httpcore2 does on the network with Python's standard logging: turn on debug output for its connections, requests, and responses."
+---
+
 # Logging
 
 If you need to inspect the internal behaviour of `httpcore2`, you can use Python's standard logging to output debug level information.

@@ -1,3 +1,7 @@
+---
+description: "Route HTTPX2 requests through HTTP or SOCKS proxies: set a proxy per client or per scheme, add authentication, and understand forwarding and tunnelling."
+---
+
 HTTPX supports setting up [HTTP proxies](https://en.wikipedia.org/wiki/Proxy_server#Web_proxy_servers) via the `proxy` parameter to be passed on client initialization or top-level API functions like `httpx2.get(..., proxy=...)`.
 
 <div align="center">

@@ -1,3 +1,7 @@
+---
+description: "Moving from Requests to HTTPX2? See where the two Python APIs differ: redirects, sessions and clients, timeouts, proxies, SSL, cookies, and exceptions."
+---
+
 # Requests Compatibility Guide
 
 HTTPX aims to be broadly compatible with the `requests` API, although there are a

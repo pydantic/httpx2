@@ -1,3 +1,7 @@
+---
+description: "The environment variables HTTPX2 reads for proxies and SSL certificates, such as HTTP_PROXY, NO_PROXY, and SSL_CERT_FILE, and how to ignore them."
+---
+
 # Environment Variables
 
 The HTTPX library can be configured via environment variables.

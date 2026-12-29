@@ -1,3 +1,7 @@
+---
+description: "The exceptions HTTPX2 can raise in Python and how they relate, from timeouts and network errors to HTTP status, redirect, and stream errors."
+---
+
 # Exceptions
 
 This page lists exceptions that may be raised when using HTTPX.

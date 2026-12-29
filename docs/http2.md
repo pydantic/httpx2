@@ -1,3 +1,7 @@
+---
+description: "Turn on HTTP/2 in the HTTPX2 client for Python, learn what multiplexing and header compression change, and check which HTTP version a response used."
+---
+
 # HTTP/2
 
 HTTP/2 is a major new iteration of the HTTP protocol, that provides a far more

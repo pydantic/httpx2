@@ -1,3 +1,7 @@
+---
+description: "Consume server-sent events in Python with HTTPX2: iterate client.sse() in sync or async code, handle errors, and limit the size of each event."
+---
+
 # Server-Sent Events
 
 [Server-sent events][mdn] (SSE) let a server push a stream of events to the client over a single long-lived HTTP response with the `text/event-stream` content type. HTTPX has native support for consuming them through `client.sse()`.

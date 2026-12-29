@@ -1,3 +1,7 @@
+---
+description: "Send credentials with HTTPX2 requests in Python: basic, digest, and NetRC authentication per request or per client, and your own custom schemes."
+---
+
 Authentication can either be included on a per-request basis...
 
 ```pycon

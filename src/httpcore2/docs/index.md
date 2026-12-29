@@ -1,3 +1,7 @@
+---
+description: "HTTPCore 2 is a minimal, low-level HTTP client for Python: it sends requests over pooled connections, with proxies, HTTP/1.1, HTTP/2, and async support."
+---
+
 # HTTPCore 2
 
 [![Test Suite](https://github.com/pydantic/httpx2/workflows/Test%20Suite/badge.svg)](https://github.com/pydantic/httpx2/actions)
