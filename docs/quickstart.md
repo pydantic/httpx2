@@ -431,6 +431,25 @@ with additional API for accessing cookies by their domain or path.
 {'cookies': {'cookie_on_domain': 'hello, there!'}}
 ```
 
+!!! warning "Cookies without a domain are sent to every host"
+    A plain dictionary has no way to say which host a cookie belongs to. If you pass one to a `Client`, or to a
+    top-level function such as `httpx2.get()`, its cookies are sent to every host that is contacted. With
+    `follow_redirects=True`, that includes the target of a redirect to another host, which the server chooses.
+
+    Set a domain on session cookies and other secrets:
+
+    ```python
+    import httpx2
+
+    cookies = httpx2.Cookies()
+    cookies.set("session", "secret", domain="example.org")
+
+    with httpx2.Client(cookies=cookies, follow_redirects=True) as client:
+        response = client.get("https://example.org/")
+    ```
+
+    The cookie is then sent only to `example.org` and its subdomains.
+
 !!! note "Long request paths are shortened for cookie matching"
     Cookies are matched against the scheme, host, and path of the request URL. Userinfo, the query string, and
     the fragment play no part, so `http://user:pass@example.org/` and `http://example.org/` share cookies.

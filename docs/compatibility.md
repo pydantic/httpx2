@@ -130,6 +130,8 @@ client.post(..., cookies=...)
 
 We prefer enforcing a stricter API here because it provides clearer expectations around cookie persistence, particularly when redirects occur.
 
+Cookies that you pass to the client as a dictionary have no domain, so they are sent to every host the client contacts, including redirect targets. For session cookies and other secrets, [set a domain](quickstart.md#cookies).
+
 ## Status Codes
 
 In our documentation we prefer the uppercased versions, such as `codes.NOT_FOUND`, but also provide lower-cased versions for API compatibility with `requests`.
