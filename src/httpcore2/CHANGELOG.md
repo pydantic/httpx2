@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## Unreleased
+
+### Fixed
+
+* Close the socket when a sync connection to a Unix socket fails, instead of leaving a `ResourceWarning`.
+  ([#1324](https://github.com/pydantic/httpx2/pull/1324))
+
 ## 2.18.4 (December 28th, 2026)
 
 ### Fixed

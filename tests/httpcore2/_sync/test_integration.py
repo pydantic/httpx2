@@ -1,4 +1,5 @@
 import ssl
+from pathlib import Path
 
 import pytest
 from pytest_httpbin.serve import Server
@@ -11,6 +12,13 @@ def test_request(httpbin: Server) -> None:
     with httpcore2.ConnectionPool() as pool:
         response = pool.request("GET", httpbin.url)
         assert response.status == 200
+
+
+
+def test_unix_socket_is_closed_when_connecting_fails(tmp_path: Path) -> None:
+    with httpcore2.ConnectionPool(uds=str(tmp_path / "missing.sock")) as pool:
+        with pytest.raises(httpcore2.ConnectError):
+            pool.request("GET", "http://localhost/")
 
 
 

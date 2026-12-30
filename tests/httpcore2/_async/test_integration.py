@@ -1,4 +1,5 @@
 import ssl
+from pathlib import Path
 
 import pytest
 from pytest_httpbin.serve import Server
@@ -11,6 +12,13 @@ async def test_request(httpbin: Server) -> None:
     async with httpcore2.AsyncConnectionPool() as pool:
         response = await pool.request("GET", httpbin.url)
         assert response.status == 200
+
+
+@pytest.mark.anyio
+async def test_unix_socket_is_closed_when_connecting_fails(tmp_path: Path) -> None:
+    async with httpcore2.AsyncConnectionPool(uds=str(tmp_path / "missing.sock")) as pool:
+        with pytest.raises(httpcore2.ConnectError):
+            await pool.request("GET", "http://localhost/")
 
 
 @pytest.mark.anyio
