@@ -360,10 +360,9 @@ class TestReceive:
             keepalive_ping_timeout_seconds=0.01,
         ) as websocket_session:
             assert stream.closed.wait(5)
-            with pytest.raises(WebSocketNetworkError):
-                while True:
-                    websocket_session.receive(timeout=5)
             for _ in range(5):
+                assert websocket_session.receive_text(timeout=5) == "message"
+            for _ in range(2):
                 with pytest.raises(WebSocketNetworkError):
                     websocket_session.receive(timeout=5)
 
@@ -434,10 +433,9 @@ class TestReceive:
             with anyio.fail_after(5):
                 await stream.closed.wait()
             await anyio.wait_all_tasks_blocked()
-            with pytest.raises(WebSocketNetworkError):
-                while True:
-                    await websocket_session.receive(timeout=5)
             for _ in range(5):
+                assert await websocket_session.receive_text(timeout=5) == "message"
+            for _ in range(2):
                 with pytest.raises(WebSocketNetworkError):
                     await websocket_session.receive(timeout=5)
 
