@@ -224,6 +224,7 @@ class WebSocketSession:
             with self._write_lock:
                 self.stream.write(data)
         except httpcore2.WriteError as e:
+            self._finish(WebSocketNetworkError())
             self.close(CloseReason.INTERNAL_ERROR, "Stream write error")
             raise WebSocketNetworkError() from e
 
@@ -335,8 +336,8 @@ class WebSocketSession:
         except QueueShutDown as e:  # pragma: no cover - Python 3.13+ only
             raise self._end.with_traceback(None) from e
         if isinstance(event, HTTPXWSException):
-            # Nothing is queued after the end of the session, so there's room to keep it for the next call.
-            with contextlib.suppress(QueueShutDown):
+            # Keep the end of the session for the next call. Only the end itself can have taken its place.
+            with contextlib.suppress(queue.Full, QueueShutDown):
                 self._events.put_nowait(event)
             raise event.with_traceback(None)
         return event
@@ -507,6 +508,12 @@ class WebSocketSession:
                 pass
         self.stream.close()
 
+    def _finish(self, end: HTTPXWSException) -> None:
+        # The first reason to end the session is the one that `receive()` raises.
+        if not self._should_close.is_set():
+            self._end = end
+        self._should_close.set()
+
     def _background_receive(self, max_bytes: int) -> None:
         """
         Background thread listening for data from the server.
@@ -539,13 +546,12 @@ class WebSocketSession:
                         self._ping_manager.ack(event.payload)
                         continue
                     if isinstance(event, wsproto.events.CloseConnection):
-                        self._end = WebSocketDisconnect(event.code, event.reason)
-                        self._should_close.set()
+                        self._finish(WebSocketDisconnect(event.code, event.reason))
                         continue
                     if isinstance(event, wsproto.events.Message):
                         partial_message_size += len(event.data.encode() if isinstance(event.data, str) else event.data)
                         if partial_message_size > max_bytes:
-                            self._end = WebSocketDisconnect(CloseReason.MESSAGE_TOO_BIG, "Message too big")
+                            self._finish(WebSocketDisconnect(CloseReason.MESSAGE_TOO_BIG, "Message too big"))
                             self.close(CloseReason.MESSAGE_TOO_BIG, "Message too big")
                             break
                         # Unfinished message: bufferize
@@ -565,9 +571,8 @@ class WebSocketSession:
                             partial_message_size = 0
                             self._events.put(full_message_event)
         except (httpcore2.ReadError, httpcore2.WriteError, EndOfStream):
-            if not self._should_close.is_set():
-                self._end = WebSocketNetworkError()
-                self.close(CloseReason.INTERNAL_ERROR, "Stream error")
+            self._finish(WebSocketNetworkError())
+            self.close(CloseReason.INTERNAL_ERROR, "Stream error")
         except (ShouldClose, QueueShutDown):
             pass
         finally:
@@ -587,7 +592,7 @@ class WebSocketSession:
                 if timeout_seconds is not None:
                     acknowledged = self._wait_until_closed(pong_callback.wait, timeout_seconds)
                     if not acknowledged:
-                        self._end = WebSocketNetworkError()
+                        self._finish(WebSocketNetworkError())
                         self.close(CloseReason.INTERNAL_ERROR, "Keepalive ping timeout")
         except ShouldClose:
             pass
@@ -770,6 +775,7 @@ class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
             async with self._write_lock:
                 await self.stream.write(data)
         except httpcore2.WriteError as e:
+            self._finish(WebSocketNetworkError())
             await self.close(CloseReason.INTERNAL_ERROR, "Stream write error")
             raise WebSocketNetworkError() from e
 
@@ -1079,6 +1085,12 @@ class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
                 pass
         await self.stream.aclose()
 
+    def _finish(self, end: HTTPXWSException) -> None:
+        # The first reason to end the session is the one that `receive()` raises.
+        if not self._should_close.is_set():
+            self._end = end
+        self._should_close.set()
+
     async def _background_receive(self, max_bytes: int) -> None:
         """
         Background task listening for data from the server.
@@ -1111,13 +1123,12 @@ class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
                         self._ping_manager.ack(event.payload)
                         continue
                     if isinstance(event, wsproto.events.CloseConnection):
-                        self._end = WebSocketDisconnect(event.code, event.reason)
-                        self._should_close.set()
+                        self._finish(WebSocketDisconnect(event.code, event.reason))
                         continue
                     if isinstance(event, wsproto.events.Message):
                         partial_message_size += len(event.data.encode() if isinstance(event.data, str) else event.data)
                         if partial_message_size > max_bytes:
-                            self._end = WebSocketDisconnect(CloseReason.MESSAGE_TOO_BIG, "Message too big")
+                            self._finish(WebSocketDisconnect(CloseReason.MESSAGE_TOO_BIG, "Message too big"))
                             await self.close(CloseReason.MESSAGE_TOO_BIG, "Message too big")
                             break
                         # Unfinished message: bufferize
@@ -1137,9 +1148,8 @@ class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
                             partial_message_size = 0
                             await self._send_event.send(full_message_event)
         except (httpcore2.ReadError, httpcore2.WriteError, EndOfStream):
-            if not self._should_close.is_set():
-                self._end = WebSocketNetworkError()
-                await self.close(CloseReason.INTERNAL_ERROR, "Stream error")
+            self._finish(WebSocketNetworkError())
+            await self.close(CloseReason.INTERNAL_ERROR, "Stream error")
         finally:
             self._send_event.close()
 
@@ -1158,7 +1168,7 @@ class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
                     with anyio.fail_after(timeout_seconds):
                         await pong_callback.wait()
                 except TimeoutError:
-                    self._end = WebSocketNetworkError()
+                    self._finish(WebSocketNetworkError())
                     await self.close(CloseReason.INTERNAL_ERROR, "Keepalive ping timeout")
 
     async def _read_stream(self, max_bytes: int) -> bytes:
