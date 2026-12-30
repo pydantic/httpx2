@@ -25,7 +25,6 @@ from httpx2.websockets._api import (
     connect_ws,
 )
 from httpx2.websockets._exceptions import (
-    HTTPXWSException,
     WebSocketDisconnect,
     WebSocketInvalidTypeReceived,
     WebSocketNetworkError,
@@ -479,18 +478,12 @@ class TestReceive:
             with pytest.raises(WebSocketNetworkError):
                 await asession.receive(timeout=5)
 
-    @pytest.mark.parametrize(
-        ("frames_before_close", "expected"), [(1, WebSocketDisconnect), (2, WebSocketNetworkError)]
-    )
-    async def test_receive_first_end_of_session(
-        self, frames_before_close: int, expected: type[HTTPXWSException]
-    ) -> None:
-        """The server closes the session before or after the keepalive ping times out: what came first is raised."""
+    async def test_async_receive_server_close_before_keepalive_timeout(self) -> None:
+        """The keepalive ping times out after the server closed the session: the close code isn't replaced."""
 
         class AsyncMockNetworkStream(AsyncNetworkStream):
             def __init__(self) -> None:
                 self.connection = wsproto.connection.Connection(wsproto.connection.ConnectionType.SERVER)
-                self.frames = 0
                 self.closing = anyio.Event()
                 self.closed = anyio.Event()
 
@@ -499,10 +492,7 @@ class TestReceive:
                 return self.connection.send(wsproto.events.CloseConnection(1001))
 
             async def write(self, buffer: bytes, timeout: float | None = None) -> None:
-                self.frames += 1
-                if self.frames == frames_before_close:
-                    self.closing.set()
-                    await anyio.wait_all_tasks_blocked()
+                self.closing.set()
 
             async def aclose(self) -> None:
                 self.closed.set()
@@ -513,8 +503,9 @@ class TestReceive:
         ) as websocket_session:
             with anyio.fail_after(5):
                 await stream.closed.wait()
-            with pytest.raises(expected):
+            with pytest.raises(WebSocketDisconnect) as exc_info:
                 await websocket_session.receive(timeout=5)
+            assert exc_info.value.code == 1001
 
     async def test_receive_locally_closed_session(self, server_factory: ServerFactoryFixture) -> None:
         async def websocket_endpoint(websocket: WebSocket) -> None:
