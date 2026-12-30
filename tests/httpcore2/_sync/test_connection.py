@@ -20,7 +20,6 @@ from httpcore2 import (
 )
 
 
-
 def test_http_connection() -> None:
     origin = Origin(b"https", b"example.com", 443)
     network_backend = MockBackend(
@@ -56,7 +55,6 @@ def test_http_connection() -> None:
         assert repr(conn) == "<HTTPConnection ['https://example.com:443', HTTP/1.1, IDLE, Request Count: 1]>"
 
 
-
 def test_concurrent_requests_not_available_on_http11_connections() -> None:
     """
     Attempting to issue a request against an already active HTTP/1.1 connection
@@ -80,7 +78,6 @@ def test_concurrent_requests_not_available_on_http11_connections() -> None:
 
 
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnraisableExceptionWarning")
-
 def test_write_error_with_response_sent() -> None:
     """
     If a server half-closes the connection while the client is sending
@@ -130,7 +127,6 @@ def test_write_error_with_response_sent() -> None:
         assert response.content == b"Request body exceeded 1,000,000 bytes"
 
 
-
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnraisableExceptionWarning")
 def test_write_error_without_response_sent() -> None:
     """
@@ -172,7 +168,6 @@ def test_write_error_without_response_sent() -> None:
         assert str(exc_info.value) == "Server disconnected without sending a response."
 
 
-
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnraisableExceptionWarning")
 def test_http2_connection() -> None:
     origin = Origin(b"https", b"example.com", 443)
@@ -200,7 +195,6 @@ def test_http2_connection() -> None:
         assert response.status == 200
         assert response.content == b"Hello, world!"
         assert response.extensions["http_version"] == b"HTTP/2"
-
 
 
 def test_request_to_incorrect_origin() -> None:
@@ -272,7 +266,6 @@ class NeedsRetryBackend(MockBackend):
             return self._stream.get_extra_info(info)
 
 
-
 def test_connection_retries() -> None:
     origin = Origin(b"https", b"example.com", 443)
     content = [
@@ -295,7 +288,6 @@ def test_connection_retries() -> None:
     ) as conn:
         with pytest.raises(ConnectError):
             conn.request("GET", "https://example.com/")
-
 
 
 def test_connection_retries_tls() -> None:
@@ -322,7 +314,6 @@ def test_connection_retries_tls() -> None:
             conn.request("GET", "https://example.com/")
 
 
-
 def test_uds_connections() -> None:
     # We're not actually testing Unix Domain Sockets here, because we're just
     # using a mock backend, but at least we're covering the UDS codepath
@@ -340,7 +331,6 @@ def test_uds_connections() -> None:
     with HTTPConnection(origin=origin, network_backend=network_backend, uds="/mock/example") as conn:
         response = conn.request("GET", "https://example.com/")
         assert response.status == 200
-
 
 
 def test_trailing_dot_is_only_removed_for_tls() -> None:

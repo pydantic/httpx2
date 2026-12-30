@@ -57,19 +57,25 @@ def dedupe_import_names(line):
     return prefix + ", ".join(unique_names) + suffix
 
 
+def unasync_lines(in_file):
+    for in_line in in_file:
+        out_line = unasync_line(in_line)
+        # Drop a line left empty by a substitution, such as `@pytest.mark.anyio`.
+        if out_line.strip() or not in_line.strip():
+            yield in_line, out_line
+
+
 def unasync_file(in_path, out_path):
     with open(in_path) as in_file:
         with open(out_path, "w", newline="") as out_file:
-            for line in in_file.readlines():
-                line = unasync_line(line)
+            for _, line in unasync_lines(in_file):
                 out_file.write(line)
 
 
 def unasync_file_check(in_path, out_path):
     with open(in_path) as in_file:
         with open(out_path) as out_file:
-            for in_line, out_line in zip(in_file.readlines(), out_file.readlines(), strict=True):
-                expected = unasync_line(in_line)
+            for (in_line, expected), out_line in zip(unasync_lines(in_file), out_file, strict=True):
                 if out_line != expected:
                     print(f"unasync mismatch between {in_path!r} and {out_path!r}")
                     print(f"Async code:         {in_line!r}")

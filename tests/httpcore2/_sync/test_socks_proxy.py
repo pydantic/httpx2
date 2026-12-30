@@ -7,7 +7,6 @@ import httpcore2
 from .test_connection import NeedsRetryBackend
 
 
-
 def test_socks5_request() -> None:
     """
     Send an HTTP request via a SOCKS proxy.
@@ -51,7 +50,6 @@ def test_socks5_request() -> None:
         assert not proxy.connections[0].can_handle_request(httpcore2.Origin(b"http", b"other.com", 80))
         assert proxy.connections[0].can_handle_request(httpcore2.Origin(b"https", b"example.com", 443))
         assert not proxy.connections[0].can_handle_request(httpcore2.Origin(b"https", b"other.com", 443))
-
 
 
 def test_authenticated_socks5_request() -> None:
@@ -98,7 +96,6 @@ def test_authenticated_socks5_request() -> None:
         assert not proxy.connections[0].is_closed()
 
 
-
 def test_socks5_request_connect_failed() -> None:
     """
     Attempt to send an HTTP request via a SOCKS proxy, resulting in a connect failure.
@@ -125,7 +122,6 @@ def test_socks5_request_connect_failed() -> None:
         assert not proxy.connections
 
 
-
 def test_socks5_request_failed_to_provide_auth() -> None:
     """
     Attempt to send an HTTP request via an authenticated SOCKS proxy,
@@ -150,7 +146,6 @@ def test_socks5_request_failed_to_provide_auth() -> None:
         )
 
         assert not proxy.connections
-
 
 
 def test_socks5_request_incorrect_auth() -> None:
@@ -180,7 +175,6 @@ def test_socks5_request_incorrect_auth() -> None:
         assert str(exc_info.value) == "Invalid username/password"
 
         assert not proxy.connections
-
 
 
 def test_socks5_request_retries() -> None:
@@ -222,7 +216,6 @@ def test_socks5_request_retries() -> None:
             proxy.request("GET", "https://example.com/")
 
 
-
 @pytest.mark.parametrize(
     "buffer",
     [
@@ -243,7 +236,6 @@ def test_socks5_malformed_reply(buffer: list[bytes]) -> None:
         assert not pool.connections
 
 
-
 @pytest.mark.parametrize(
     ("host", "port"),
     [pytest.param(b"a" * 256, 443, id="host"), pytest.param(b"example.com", 65536, id="port")],
@@ -257,7 +249,6 @@ def test_socks5_address_too_large(host: bytes, port: int) -> None:
         assert not pool.connections
 
 
-
 def test_socks5_credentials_too_large() -> None:
     proxy = httpcore2.Proxy("socks5://localhost:8080/", auth=(b"username", b"p" * 256))
     network_backend = httpcore2.MockBackend([b"\x05\x02"])
@@ -265,7 +256,6 @@ def test_socks5_credentials_too_large() -> None:
         with pytest.raises(httpcore2.LocalProtocolError):
             pool.request("GET", "https://example.com/")
         assert not pool.connections
-
 
 
 def test_socks5_trailing_dot_is_only_removed_for_tls() -> None:
