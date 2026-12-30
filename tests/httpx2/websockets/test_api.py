@@ -493,6 +493,8 @@ class TestReceive:
 
             async def write(self, buffer: bytes, timeout: float | None = None) -> None:
                 self.closing.set()
+                # Let the session receive the close before the keepalive timeout starts.
+                await anyio.wait_all_tasks_blocked()
 
             async def aclose(self) -> None:
                 self.closed.set()
