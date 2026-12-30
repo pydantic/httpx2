@@ -324,7 +324,7 @@ class WebSocketSession:
         if isinstance(event, HTTPXWSException):
             # It's the last event, so keep it for the next call.
             self._events.put_nowait(event)
-            raise event
+            raise event.with_traceback(None)
         return event
 
     def receive_text(self, timeout: float | None = None) -> str:
@@ -888,7 +888,7 @@ class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
             with anyio.fail_after(timeout):
                 return await self._receive_event.receive()
         except (anyio.EndOfStream, anyio.ClosedResourceError) as e:
-            raise self._end from e
+            raise self._end.with_traceback(None) from e
 
     async def receive_text(self, timeout: float | None = None) -> str:
         """
