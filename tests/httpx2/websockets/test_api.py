@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import concurrent.futures
 import queue
-import sys
 import threading
 import time
 from typing import Any
@@ -292,6 +291,244 @@ class TestReceive:
         with pytest.RaisesGroup(WebSocketNetworkError):
             async with AsyncWebSocketSession(stream) as websocket_session:
                 await websocket_session.receive()
+
+    def test_receive_ended_session(self) -> None:
+        class MockNetworkStream(NetworkStream):
+            def __init__(self) -> None:
+                self.connection = wsproto.connection.Connection(wsproto.connection.ConnectionType.SERVER)
+                self.closing = threading.Event()
+
+            def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+                self.closing.wait()
+                return self.connection.send(wsproto.events.CloseConnection(1000))
+
+            def write(self, buffer: bytes, timeout: float | None = None) -> None:
+                pass
+
+            def close(self) -> None:
+                pass
+
+        def receive() -> None:
+            try:
+                websocket_session.receive()
+            except WebSocketDisconnect as e:
+                codes.append(e.code)
+
+        codes: list[int] = []
+        stream = MockNetworkStream()
+        with WebSocketSession(stream, keepalive_ping_interval_seconds=None) as websocket_session:
+            threads = [threading.Thread(target=receive, daemon=True) for _ in range(3)]
+            for thread in threads:
+                thread.start()
+            # Let the threads wait for an event: the end of the session has to wake up all of them.
+            time.sleep(0.1)
+            stream.closing.set()
+            for thread in threads:
+                thread.join(timeout=5)
+            assert codes == [1000, 1000, 1000]
+            # A call made after the end of the session doesn't wait for an event that never comes.
+            with pytest.raises(WebSocketDisconnect):
+                websocket_session.receive(timeout=5)
+        with pytest.raises(WebSocketDisconnect):
+            websocket_session.receive(timeout=5)
+
+    def test_receive_ended_session_with_full_queue(self) -> None:
+        """The keepalive ping times out while the queue is full: messages that are still pending don't hide the end."""
+
+        class MockNetworkStream(NetworkStream):
+            def __init__(self) -> None:
+                connection = wsproto.connection.Connection(wsproto.connection.ConnectionType.SERVER)
+                self.data = [b"".join(connection.send(wsproto.events.TextMessage("message")) for _ in range(5))]
+                self.closed = threading.Event()
+
+            def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+                return self.data.pop() if self.data else b""
+
+            def write(self, buffer: bytes, timeout: float | None = None) -> None:
+                pass
+
+            def close(self) -> None:
+                self.closed.set()
+
+        stream = MockNetworkStream()
+        with WebSocketSession(
+            stream,
+            queue_size=1,
+            keepalive_ping_interval_seconds=0.01,
+            keepalive_ping_timeout_seconds=0.01,
+        ) as websocket_session:
+            assert stream.closed.wait(5)
+            for _ in range(5):
+                assert websocket_session.receive_text(timeout=5) == "message"
+            for _ in range(2):
+                with pytest.raises(WebSocketNetworkError):
+                    websocket_session.receive(timeout=5)
+
+    async def test_async_receive_ended_session(self) -> None:
+        class AsyncMockNetworkStream(AsyncNetworkStream):
+            def __init__(self) -> None:
+                self.connection = wsproto.connection.Connection(wsproto.connection.ConnectionType.SERVER)
+                self.closing = anyio.Event()
+
+            async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+                await self.closing.wait()
+                return self.connection.send(wsproto.events.CloseConnection(1000))
+
+            async def write(self, buffer: bytes, timeout: float | None = None) -> None:
+                pass
+
+            async def aclose(self) -> None:
+                pass
+
+        async def receive() -> None:
+            try:
+                await websocket_session.receive()
+            except WebSocketDisconnect as e:
+                codes.append(e.code)
+
+        codes: list[int] = []
+        stream = AsyncMockNetworkStream()
+        async with AsyncWebSocketSession(stream, keepalive_ping_interval_seconds=None) as websocket_session:
+            with anyio.fail_after(5):
+                async with anyio.create_task_group() as task_group:
+                    for _ in range(3):
+                        task_group.start_soon(receive)
+                    # Let the tasks wait for an event: the end of the session has to wake up all of them.
+                    await anyio.wait_all_tasks_blocked()
+                    stream.closing.set()
+            assert codes == [1000, 1000, 1000]
+            # A call made after the end of the session doesn't wait for an event that never comes.
+            with pytest.raises(WebSocketDisconnect):
+                await websocket_session.receive(timeout=5)
+        with pytest.raises(WebSocketDisconnect):
+            await websocket_session.receive(timeout=5)
+
+    async def test_async_receive_ended_session_with_full_queue(self) -> None:
+        """The keepalive ping times out while the queue is full: messages that are still pending don't hide the end."""
+
+        class AsyncMockNetworkStream(AsyncNetworkStream):
+            def __init__(self) -> None:
+                connection = wsproto.connection.Connection(wsproto.connection.ConnectionType.SERVER)
+                self.data = [b"".join(connection.send(wsproto.events.TextMessage("message")) for _ in range(5))]
+                self.closed = anyio.Event()
+
+            async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+                return self.data.pop() if self.data else b""
+
+            async def write(self, buffer: bytes, timeout: float | None = None) -> None:
+                pass
+
+            async def aclose(self) -> None:
+                self.closed.set()
+
+        stream = AsyncMockNetworkStream()
+        async with AsyncWebSocketSession(
+            stream,
+            queue_size=1,
+            keepalive_ping_interval_seconds=0.01,
+            keepalive_ping_timeout_seconds=0.01,
+        ) as websocket_session:
+            with anyio.fail_after(5):
+                await stream.closed.wait()
+            await anyio.wait_all_tasks_blocked()
+            for _ in range(5):
+                assert await websocket_session.receive_text(timeout=5) == "message"
+            for _ in range(2):
+                with pytest.raises(WebSocketNetworkError):
+                    await websocket_session.receive(timeout=5)
+
+    async def test_receive_after_send_error(self) -> None:
+        class MockNetworkStream(NetworkStream):
+            def __init__(self) -> None:
+                self.closed = threading.Event()
+
+            def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+                self.closed.wait()
+                raise httpcore.ReadError()
+
+            def write(self, buffer: bytes, timeout: float | None = None) -> None:
+                raise httpcore.WriteError()
+
+            def close(self) -> None:
+                self.closed.set()
+
+        with WebSocketSession(MockNetworkStream(), keepalive_ping_interval_seconds=None) as session:
+            with pytest.raises(WebSocketNetworkError):
+                session.send_text("message")
+            with pytest.raises(WebSocketNetworkError):
+                session.receive(timeout=5)
+
+        class AsyncMockNetworkStream(AsyncNetworkStream):
+            def __init__(self) -> None:
+                self.closed = anyio.Event()
+
+            async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+                await self.closed.wait()
+                raise httpcore.ReadError()
+
+            async def write(self, buffer: bytes, timeout: float | None = None) -> None:
+                raise httpcore.WriteError()
+
+            async def aclose(self) -> None:
+                self.closed.set()
+
+        async with AsyncWebSocketSession(AsyncMockNetworkStream(), keepalive_ping_interval_seconds=None) as asession:
+            with pytest.raises(WebSocketNetworkError):
+                await asession.send_text("message")
+            with pytest.raises(WebSocketNetworkError):
+                await asession.receive(timeout=5)
+
+    async def test_async_receive_server_close_before_keepalive_timeout(self) -> None:
+        """The keepalive ping times out after the server closed the session: the close code isn't replaced."""
+
+        class AsyncMockNetworkStream(AsyncNetworkStream):
+            def __init__(self) -> None:
+                self.connection = wsproto.connection.Connection(wsproto.connection.ConnectionType.SERVER)
+                self.closing = anyio.Event()
+                self.closed = anyio.Event()
+
+            async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+                await self.closing.wait()
+                return self.connection.send(wsproto.events.CloseConnection(1001))
+
+            async def write(self, buffer: bytes, timeout: float | None = None) -> None:
+                self.closing.set()
+                # Let the session receive the close before the keepalive timeout starts.
+                await anyio.wait_all_tasks_blocked()
+
+            async def aclose(self) -> None:
+                self.closed.set()
+
+        stream = AsyncMockNetworkStream()
+        async with AsyncWebSocketSession(
+            stream, keepalive_ping_interval_seconds=0.01, keepalive_ping_timeout_seconds=0.01
+        ) as websocket_session:
+            with anyio.fail_after(5):
+                await stream.closed.wait()
+            with pytest.raises(WebSocketDisconnect) as exc_info:
+                await websocket_session.receive(timeout=5)
+            assert exc_info.value.code == 1001
+
+    async def test_receive_locally_closed_session(self, server_factory: ServerFactoryFixture) -> None:
+        async def websocket_endpoint(websocket: WebSocket) -> None:
+            await websocket.accept()
+            with pytest.raises(StarletteWebSocketDisconnect):
+                await websocket.receive_text()
+
+        with server_factory(websocket_endpoint) as socket:
+            with httpx.Client(transport=httpx.HTTPTransport(uds=socket)) as client:
+                with client.websocket("http://socket/ws") as ws:
+                    ws.close()
+                    for _ in range(2):
+                        with pytest.raises(WebSocketDisconnect):
+                            ws.receive(timeout=5)
+
+            async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=socket)) as aclient:
+                async with aclient.websocket("http://socket/ws") as aws:
+                    await aws.close()
+                    for _ in range(2):
+                        with pytest.raises(WebSocketDisconnect):
+                            await aws.receive(timeout=5)
 
     async def test_receive(self, server_factory: ServerFactoryFixture) -> None:
         async def websocket_endpoint(websocket: WebSocket) -> None:
@@ -1047,9 +1284,8 @@ async def test_exit_with_full_queue(server_factory: ServerFactoryFixture) -> Non
                 assert ws.receive_text() == "SERVER_MESSAGE"
 
 
-@pytest.mark.skipif(sys.version_info < (3, 13), reason="`Queue.shutdown()` is new in Python 3.13")
 @pytest.mark.anyio
-async def test_receive_after_exit(server_factory: ServerFactoryFixture) -> None:  # pragma: no cover
+async def test_receive_after_exit(server_factory: ServerFactoryFixture) -> None:
     async def websocket_endpoint(websocket: WebSocket) -> None:
         await websocket.accept()
         try:

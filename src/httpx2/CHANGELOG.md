@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   ([#1270](https://github.com/pydantic/httpx2/pull/1270))
 * Mask `Authorization` and `Proxy-Authorization` headers in the `Proxy` repr.
   ([#1453](https://github.com/pydantic/httpx2/pull/1453))
+* Raise the end of a WebSocket session on every `receive()` call, instead of blocking forever once the session is over.
+  ([#1457](https://github.com/pydantic/httpx2/pull/1457))
 
 ## 2.18.4 (December 28th, 2026)
 
