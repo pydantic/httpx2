@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import concurrent.futures
 import queue
-import sys
 import threading
 import time
 from typing import Any
@@ -1292,9 +1291,8 @@ async def test_exit_with_full_queue(server_factory: ServerFactoryFixture) -> Non
                 assert ws.receive_text() == "SERVER_MESSAGE"
 
 
-@pytest.mark.skipif(sys.version_info < (3, 13), reason="`Queue.shutdown()` is new in Python 3.13")
 @pytest.mark.anyio
-async def test_receive_after_exit(server_factory: ServerFactoryFixture) -> None:  # pragma: no cover
+async def test_receive_after_exit(server_factory: ServerFactoryFixture) -> None:
     async def websocket_endpoint(websocket: WebSocket) -> None:
         await websocket.accept()
         try:

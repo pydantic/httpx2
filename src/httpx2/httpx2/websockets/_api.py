@@ -13,14 +13,9 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any, Generic, Literal, Self, cast
 
 if sys.version_info >= (3, 13):
-    from queue import ShutDown as QueueShutDown  # pragma: no cover
     from typing import TypeVar  # pragma: no cover
 else:
     from typing_extensions import TypeVar  # pragma: no cover
-
-    class QueueShutDown(Exception):  # pragma: no cover
-        """Stand-in for `queue.ShutDown`, which is never raised before Python 3.13."""
-
 
 import anyio
 import wsproto
@@ -156,19 +151,12 @@ class WebSocketSession:
         tb: TracebackType | None,
     ) -> None:
         self.close()
-        # A task blocked on a full events queue only exits once there's room, or the queue shuts down.
-        if sys.version_info >= (3, 13):  # pragma: no cover - Python 3.13+ only
-            self._events.shutdown(immediate=True)
-            self._background_receive_task.join()
-            if self._background_keepalive_ping_task is not None:
-                self._background_keepalive_ping_task.join()
-        else:  # pragma: no cover - Python < 3.13 only
-            for task in (self._background_receive_task, self._background_keepalive_ping_task):
-                while task is not None and task.is_alive():
-                    with contextlib.suppress(queue.Empty):
-                        self._events.get(timeout=0.01)
-            with contextlib.suppress(queue.Full):
-                self._events.put_nowait(self._end)
+        # The background task may be waiting for room in the events queue.
+        while self._background_receive_task.is_alive():
+            with contextlib.suppress(TimeoutError, HTTPXWSException):
+                WebSocketSession.receive(self, timeout=0.01)
+        if self._background_keepalive_ping_task is not None:
+            self._background_keepalive_ping_task.join()
 
     def ping(self, payload: bytes = b"") -> threading.Event:
         """
@@ -333,13 +321,10 @@ class WebSocketSession:
             event = self._events.get(block=True, timeout=timeout)
         except queue.Empty as e:
             raise TimeoutError from e
-        except QueueShutDown as e:  # pragma: no cover - Python 3.13+ only
-            raise self._end.with_traceback(None) from e
         if isinstance(event, HTTPXWSException):
-            # Keep the end of the session for the next call. Only the end itself can have taken its place.
-            with contextlib.suppress(queue.Full, QueueShutDown):
-                self._events.put_nowait(event)
-            raise event.with_traceback(None)
+            # It's the last event, so keep it for the next call.
+            self._events.put_nowait(event)
+            raise event
         return event
 
     def receive_text(self, timeout: float | None = None) -> str:
@@ -573,11 +558,10 @@ class WebSocketSession:
         except (httpcore2.ReadError, httpcore2.WriteError, EndOfStream):
             self._finish(WebSocketNetworkError())
             self.close(CloseReason.INTERNAL_ERROR, "Stream error")
-        except (ShouldClose, QueueShutDown):
+        except ShouldClose:
             pass
         finally:
-            with contextlib.suppress(QueueShutDown):
-                self._events.put(self._end)
+            self._events.put(self._end)
 
     def _background_keepalive_ping(self, interval_seconds: float, timeout_seconds: float | None = None) -> None:
         try:
@@ -904,7 +888,7 @@ class AsyncWebSocketSession(anyio.AsyncContextManagerMixin):
             with anyio.fail_after(timeout):
                 return await self._receive_event.receive()
         except (anyio.EndOfStream, anyio.ClosedResourceError) as e:
-            raise self._end.with_traceback(None) from e
+            raise self._end from e
 
     async def receive_text(self, timeout: float | None = None) -> str:
         """
