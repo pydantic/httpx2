@@ -44,6 +44,8 @@ __all__ = [  # noqa: RUF022
     "USE_CLIENT_DEFAULT",
     # _config.py
     "create_ssl_context",
+    "DEFAULT_LIMITS",
+    "DEFAULT_TIMEOUT",
     "Limits",
     "Proxy",
     "Timeout",
@@ -109,7 +111,7 @@ __all__ = [  # noqa: RUF022
 
 __locals = locals()
 for __name in __all__:
-    if not __name.startswith("__"):
+    if not __name.startswith("__") and callable(__locals[__name]):
         setattr(__locals[__name], "__module__", "httpx2")  # noqa
 
 

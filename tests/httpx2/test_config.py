@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import platform
 import ssl
 import sys
@@ -121,9 +122,35 @@ def test_limits_eq() -> None:
     assert limits == httpx2.Limits(max_connections=100)
 
 
+def test_limits_frozen_and_replace() -> None:
+    assert httpx2.DEFAULT_LIMITS == httpx2.Limits(
+        max_connections=100,
+        max_keepalive_connections=20,
+        keepalive_expiry=5.0,
+    )
+    assert hash(httpx2.DEFAULT_LIMITS) == hash(
+        httpx2.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=5.0)
+    )
+    assert dataclasses.replace(httpx2.DEFAULT_LIMITS, keepalive_expiry=30.0) == httpx2.Limits(
+        max_connections=100,
+        max_keepalive_connections=20,
+        keepalive_expiry=30.0,
+    )
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        httpx2.DEFAULT_LIMITS.max_connections = 50  # type: ignore[misc]
+
+
 def test_timeout_eq() -> None:
     timeout = httpx2.Timeout(timeout=5.0)
     assert timeout == httpx2.Timeout(timeout=5.0)
+
+
+def test_timeout_frozen_and_replace() -> None:
+    assert httpx2.DEFAULT_TIMEOUT == httpx2.Timeout(timeout=5.0)
+    assert hash(httpx2.DEFAULT_TIMEOUT) == hash(httpx2.Timeout(timeout=5.0))
+    assert dataclasses.replace(httpx2.DEFAULT_TIMEOUT, read=30.0) == httpx2.Timeout(5.0, read=30.0)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        httpx2.DEFAULT_TIMEOUT.read = 30.0  # type: ignore[misc]
 
 
 def test_timeout_all_parameters_set() -> None:

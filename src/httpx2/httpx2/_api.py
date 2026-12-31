@@ -10,7 +10,7 @@ from ._config import (
     DEFAULT_KEEPALIVE_PING_TIMEOUT_SECONDS,
     DEFAULT_MAX_MESSAGE_SIZE_BYTES,
     DEFAULT_QUEUE_SIZE,
-    DEFAULT_TIMEOUT_CONFIG,
+    DEFAULT_TIMEOUT,
 )
 from ._models import Response
 from ._types import (
@@ -60,7 +60,7 @@ def request(
     cookies: CookieTypes | None = None,
     auth: AuthTypes | None = None,
     proxy: ProxyTypes | None = None,
-    timeout: TimeoutTypes = DEFAULT_TIMEOUT_CONFIG,
+    timeout: TimeoutTypes = DEFAULT_TIMEOUT,
     follow_redirects: bool = False,
     verify: ssl.SSLContext | str | bool = True,
     trust_env: bool = True,
@@ -133,7 +133,7 @@ def stream(
     cookies: CookieTypes | None = None,
     auth: AuthTypes | None = None,
     proxy: ProxyTypes | None = None,
-    timeout: TimeoutTypes = DEFAULT_TIMEOUT_CONFIG,
+    timeout: TimeoutTypes = DEFAULT_TIMEOUT,
     follow_redirects: bool = False,
     verify: ssl.SSLContext | str | bool = True,
     trust_env: bool = True,
@@ -180,7 +180,7 @@ def get(
     proxy: ProxyTypes | None = None,
     follow_redirects: bool = False,
     verify: ssl.SSLContext | str | bool = True,
-    timeout: TimeoutTypes = DEFAULT_TIMEOUT_CONFIG,
+    timeout: TimeoutTypes = DEFAULT_TIMEOUT,
     trust_env: bool = True,
 ) -> Response:
     """
@@ -216,7 +216,7 @@ def options(
     proxy: ProxyTypes | None = None,
     follow_redirects: bool = False,
     verify: ssl.SSLContext | str | bool = True,
-    timeout: TimeoutTypes = DEFAULT_TIMEOUT_CONFIG,
+    timeout: TimeoutTypes = DEFAULT_TIMEOUT,
     trust_env: bool = True,
 ) -> Response:
     """
@@ -252,7 +252,7 @@ def head(
     proxy: ProxyTypes | None = None,
     follow_redirects: bool = False,
     verify: ssl.SSLContext | str | bool = True,
-    timeout: TimeoutTypes = DEFAULT_TIMEOUT_CONFIG,
+    timeout: TimeoutTypes = DEFAULT_TIMEOUT,
     trust_env: bool = True,
 ) -> Response:
     """
@@ -292,7 +292,7 @@ def post(
     proxy: ProxyTypes | None = None,
     follow_redirects: bool = False,
     verify: ssl.SSLContext | str | bool = True,
-    timeout: TimeoutTypes = DEFAULT_TIMEOUT_CONFIG,
+    timeout: TimeoutTypes = DEFAULT_TIMEOUT,
     trust_env: bool = True,
 ) -> Response:
     """
@@ -333,7 +333,7 @@ def put(
     proxy: ProxyTypes | None = None,
     follow_redirects: bool = False,
     verify: ssl.SSLContext | str | bool = True,
-    timeout: TimeoutTypes = DEFAULT_TIMEOUT_CONFIG,
+    timeout: TimeoutTypes = DEFAULT_TIMEOUT,
     trust_env: bool = True,
 ) -> Response:
     """
@@ -374,7 +374,7 @@ def patch(
     proxy: ProxyTypes | None = None,
     follow_redirects: bool = False,
     verify: ssl.SSLContext | str | bool = True,
-    timeout: TimeoutTypes = DEFAULT_TIMEOUT_CONFIG,
+    timeout: TimeoutTypes = DEFAULT_TIMEOUT,
     trust_env: bool = True,
 ) -> Response:
     """
@@ -410,7 +410,7 @@ def delete(
     auth: AuthTypes | None = None,
     proxy: ProxyTypes | None = None,
     follow_redirects: bool = False,
-    timeout: TimeoutTypes = DEFAULT_TIMEOUT_CONFIG,
+    timeout: TimeoutTypes = DEFAULT_TIMEOUT,
     verify: ssl.SSLContext | str | bool = True,
     trust_env: bool = True,
 ) -> Response:
@@ -451,7 +451,7 @@ def query(
     proxy: ProxyTypes | None = None,
     follow_redirects: bool = False,
     verify: ssl.SSLContext | str | bool = True,
-    timeout: TimeoutTypes = DEFAULT_TIMEOUT_CONFIG,
+    timeout: TimeoutTypes = DEFAULT_TIMEOUT,
     trust_env: bool = True,
 ) -> Response:
     """
@@ -488,7 +488,7 @@ def websocket(
     auth: AuthTypes | None = None,
     proxy: ProxyTypes | None = None,
     follow_redirects: bool = False,
-    timeout: TimeoutTypes = DEFAULT_TIMEOUT_CONFIG,
+    timeout: TimeoutTypes = DEFAULT_TIMEOUT,
     verify: ssl.SSLContext | str | bool = True,
     trust_env: bool = True,
     subprotocols: list[str] | None = None,
